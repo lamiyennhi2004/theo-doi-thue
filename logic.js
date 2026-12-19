@@ -35,7 +35,7 @@
   /* ---------- nhận diện cột ---------- */
   const F = (k, l, res, req) => ({ k, l, res, req });
   const INV = [F('kh', 'Ký hiệu', [/^ky hieu(?! mau)/]), F('no', 'Số hóa đơn', [/^so (hoa don|hd)\b/, /invoice no/], 1), F('date', 'Ngày hóa đơn', [/^ngay (lap|hoa don|hd|phat hanh)/, /^ngay/], 1)];
-  const MONEY = [F('val', 'Tiền chưa thuế', [/(chua (co )?thue|truoc thue)/, /doanh so|doanh thu|thanh tien|gia tri h/], 1), F('rate', 'Thuế suất', [/thue suat/]), F('vat', 'Tiền thuế GTGT', [/tien thue/, /thue gtgt/, /^thue$|^vat$/], 1), F('status', 'Trạng thái', [/trang thai|tinh trang/]), F('pl', 'Phân loại', [/^phan loai/]), F('gc', 'Ghi chú', [/^ghi chu/]), F('mtc', 'Mã tra cứu', [/^ma tra cuu/])];
+  const MONEY = [F('val', 'Tiền chưa thuế', [/(chua (co )?thue|truoc thue)/, /doanh so|doanh thu|thanh tien|gia tri h/], 1), F('rate', 'Thuế suất', [/thue suat/]), F('vat', 'Tiền thuế GTGT', [/tien thue/, /thue gtgt/, /^thue$|^vat$/], 1), F('status', 'Trạng thái', [/trang thai|tinh trang/]), F('pl', 'Phân loại', [/^phan loai/]), F('gc', 'Ghi chú', [/^ghi chu/]), F('mtc', 'Mã tra cứu', [/^ma tra cuu/]), F('ht', 'Ngày hạch toán', [/^ngay hach toan/]), F('ct', 'Số chứng từ', [/^so chung tu$/]), F('nhom', 'Nhóm HHDV', [/^nhom hhdv/])];
   const ITEM = F('item', 'Mặt hàng / nội dung', [/ten hang|mat hang|hang hoa/, /noi dung|dien giai/]);
   const FIELDS = {
     ban: [...INV, F('mst', 'MST người mua', [/(ma so thue|mst).*mua/, /^(ma so thue|mst)(?!.*ban)/]), F('party', 'Tên người mua', [/^ten.*(mua|khach)/, /nguoi mua|khach hang/], 1), ITEM, ...MONEY],
@@ -91,23 +91,26 @@
     const by = {};
     let sec = '';
     body.forEach(r => {
-      const a0 = nk((r || [])[0]); if (/^\d hang hoa dich vu/.test(a0)) sec = a0; // nhóm trong bảng kê kèm tờ khai
+      const a0 = nk((r || [])[0]); if (/^(nhom hhdv mua vao )?\d hang hoa dich vu/.test(a0)) sec = a0.replace('nhom hhdv mua vao ', ''); // nhóm trong bảng kê kèm tờ khai
       const date = ymd(g(r || [], 'date')), no = t(r || [], 'no'); if (!date || !no || !/\d/.test(no)) return;
-      let rate = g(r, 'rate'); rate = typeof rate === 'number' ? (rate > 0 && rate < 1 ? Math.round(rate * 100) : rate) + '%' : t(r, 'rate');
-      const x = { kh: t(r, 'kh'), no, date, mst: t(r, 'mst').replace(/\s/g, ''), party: t(r, 'party'), item: t(r, 'item'), val: num(g(r, 'val')), rate, vat: num(g(r, 'vat')), status: t(r, 'status'), pl: t(r, 'pl'), gc: t(r, 'gc'), mtc: t(r, 'mtc') };
+      let rate = g(r, 'rate'); rate = typeof rate === 'number' ? (rate > 0 && rate < 1 ? Math.round(rate * 100) : rate) + '%' : t(r, 'rate').replace(/\s+%/, '%');
+      const x = { kh: t(r, 'kh'), no, date, mst: t(r, 'mst').replace(/\s/g, ''), party: t(r, 'party'), item: t(r, 'item'), val: num(g(r, 'val')), rate, vat: num(g(r, 'vat')), status: t(r, 'status'), pl: t(r, 'pl'), gc: t(r, 'gc'), mtc: t(r, 'mtc'), ct: t(r, 'ct') }, nhom = nk(t(r, 'nhom')) || sec, ht = ymd(g(r, 'ht'));
+      if (/^\d+$/.test(x.rate)) x.rate += '%';
       if (!x.rate && x.val) { const q = x.vat / x.val * 100, n = [0, 5, 8, 10].find(k => Math.abs(q - k) < .06); x.rate = n == null ? 'nhiều mức' : n + '%'; }
       Object.assign(x, keKhai(kind, x));
-      if (sec && kind === 'ban' && /khong chiu thue/.test(sec)) x.rate = 'KCT';
-      if (sec && kind === 'mua' && /khong du dieu kien/.test(sec)) Object.assign(x, { kt: 'Không', why: 'Không đủ điều kiện khấu trừ' });
+      if (kind === 'ban' && /khong chiu thue/.test(nhom)) x.rate = 'KCT';
+      if (/khong phai tong hop/.test(nhom) || /^kkknt$/.test(nk(x.rate))) Object.assign(x, { kt: 'Không', why: 'Không tổng hợp trên tờ khai' });
+      else if (kind === 'mua' && /khong du dieu kien/.test(nhom)) Object.assign(x, { kt: 'Không', why: 'Không đủ điều kiện khấu trừ' });
+      if (ht && monthOf(ht) !== monthOf(date)) x.ky = monthOf(ht); // phần mềm kế toán lên tờ khai theo ngày hạch toán
       if (d.ky) x.ky = d.ky; // hóa đơn thuộc kỳ của tờ khai, dù ngày hóa đơn khác tháng
       if (kind === 'ban') { // gộp các dòng cùng số hóa đơn
-        const k = invKey('ban', x); if (by[k]) { by[k].val += x.val; by[k].vat += x.vat; if (by[k].rate !== x.rate) by[k].rate = 'nhiều mức'; return; } by[k] = x;
+        const k = invKey('ban', x) + '|' + x.kt + '|' + (x.ky || ''); if (by[k]) { by[k].val += x.val; by[k].vat += x.vat; if (by[k].rate !== x.rate) by[k].rate = 'nhiều mức'; return; } by[k] = x;
       }
       out.push(x);
     });
     return out;
   }
-  const invKey = (kind, x) => (kind === 'ban' ? nk(x.kh) || 'mtc ' + nk(x.mtc) : (x.mst || nk(x.party))) + '|' + stripNo(x.no) + '|' + x.date.slice(0, 4);
+  const invKey = (kind, x) => (kind === 'ban' ? nk(x.kh) || (x.mtc ? 'mtc ' + nk(x.mtc) : 'ng ' + x.date + nk(x.party)) : (x.mst || nk(x.party))) + '|' + stripNo(x.no) + '|' + x.date.slice(0, 4);
 /** dòng này có kê khai trong kỳ không. Ưu tiên cột PHÂN LOẠI, không có thì theo trạng thái hóa đơn */
   function keKhai(kind, x) {
     const p = nk(x.pl), t = nk(x.status), no = why => ({ kt: 'Không', why }), yes = why => ({ kt: 'Có', why: why || '' });
@@ -126,8 +129,17 @@
   const ky = x => x.ky || monthOf(x.date); // tháng kê khai, vd "T10/2026"
   /** tháng (1–12) của một kỳ; kỳ quý tính vào tháng cuối quý, kỳ năm vào tháng 12 */
   function kyMonth(q) { const m = String(q).match(/^([TQ])(\d{1,2})\//); return !m ? 12 : m[1] === 'T' ? +m[2] : m[2] * 3; }
-  /** hóa đơn bán trùng giữa 2 nguồn, khi một bên không có ký hiệu (bảng kê MISA) */
-  const weakKey = x => stripNo(x.no) + '|' + x.date + '|' + Math.round(x.val);
+  /** hàm kiểm tra một dòng đã có trong sổ chưa. Mỗi nguồn ghi hóa đơn một kiểu (ký hiệu / mã tra cứu / số chứng từ),
+   *  nên hóa đơn bán từ 2 nguồn khác nhau được so bằng số + ngày + tiền; hóa đơn mua so bằng MST + số + năm (+ ký hiệu nếu cả 2 bên có) */
+  function dupCheck(kind, old) {
+    if (kind === 'ban') {
+      const type = x => x.kh ? 'k' : x.mtc ? 'm' : 'c', weak = x => stripNo(x.no) + '|' + x.date + '|' + Math.round(x.val), have = new Set(), w = new Map();
+      old.forEach(x => { have.add(invKey('ban', x)); const k = weak(x); w.set(k, (w.get(k) || '') + type(x)); });
+      return x => { if (have.has(invKey('ban', x))) return true; const t = w.get(weak(x)); return !!t && [...t].some(c => c !== type(x)); };
+    }
+    const kh = x => nk(x.kh).replace(/^\d(?=[a-z])/, ''), m = new Map(); old.forEach(x => { const k = invKey('mua', x); if (!m.has(k)) m.set(k, new Set()); m.get(k).add(kh(x)); });
+    return x => { const a = m.get(invKey('mua', x)), b = kh(x); return !!a && (!b || a.has('') || a.has(b)); };
+  }
   /** đọc tờ khai 01/GTGT: {q: 'T2/2026', c: {22: …, 43: …}} hoặc null */
   function parseTk(rows) {
     const c = {}; let q = '';
@@ -169,6 +181,6 @@
   }
   const empty = () => ({ v: 1, app: 'thue', cfg: { name: 'Đơn vị mới', mst: '', mode: 'thang', openVat: {}, dau: {} }, ban: [], mua: [], thue: [], tk: [], files: [], log: [], lastBackup: '' });
 
-  const API = { nk, num, ymd, serial, monthOf, kyYear, kyMonth, FIELDS, KIND, mapCols, okMap, detect, headerOf, ownOf, parse, invKey, keKhai, sum, ky, vat, weakKey, parseTk, nextKy, empty };
+  const API = { nk, num, ymd, serial, monthOf, kyYear, kyMonth, FIELDS, KIND, mapCols, okMap, detect, headerOf, ownOf, parse, invKey, keKhai, sum, ky, vat, dupCheck, parseTk, nextKy, empty };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.Logic = API;
 })(typeof window !== 'undefined' ? window : globalThis);

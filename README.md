@@ -43,7 +43,7 @@ Vào **Nhập file**, kéo xuống **File đã nhập**, bấm **Xóa** ở file
 
 - **Phải nộp** của mỗi kỳ = VAT đầu ra − VAT đầu vào được khấu trừ − phần còn khấu trừ từ kỳ trước. Nếu âm thì kỳ đó nộp 0 và phần âm chuyển sang kỳ sau.
 - Kỳ nào có file **tờ khai 01/GTGT** thì lấy số trên tờ khai, kể cả khấu trừ kỳ trước [22] và chuyển kỳ sau [43]. Kỳ chưa có tờ khai thì tính từ hóa đơn. Thiếu dữ liệu các kỳ trước thì web báo số tạm tính.
-- Hóa đơn tính vào **tháng kê khai**, mặc định là tháng trên hóa đơn và sửa được trong bảng.
+- Hóa đơn tính vào **tháng kê khai**: theo ngày hạch toán nếu file có cột này, không thì theo ngày hóa đơn. Sửa được trong bảng.
 - Công ty khai theo tháng thì số quý là cộng của 3 tháng. Công ty khai theo quý thì bảng tháng chỉ để tham khảo.
 
 Số liệu dùng để theo dõi nội bộ. Hãy đối chiếu với tờ khai trước khi nộp thuế.
