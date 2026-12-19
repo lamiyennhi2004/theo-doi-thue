@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<!-- connect-src 'none': trang không thể gửi dữ liệu kế toán đi bất cứ đâu -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<title>Theo dõi thuế</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="app">
+  <aside>
+    <div class="brand"><b>Theo dõi thuế</b><span id="unit"></span></div>
+    <label class="yearbox">Sổ năm <select id="yearSel"></select></label>
+    <nav id="nav"></nav>
+    <div class="side-foot"><button class="btn" id="dlAll">Tải Excel cả năm</button><button class="btn sec" id="dlBak">Sao lưu dữ liệu</button><span id="bakInfo"></span></div>
+  </aside>
+  <main id="main"></main>
+</div>
+<div id="toasts" role="status" aria-live="polite"></div>
+<noscript>Trang cần bật JavaScript.</noscript>
+<script src="xlsx.full.min.js"></script>
+<script src="logic.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

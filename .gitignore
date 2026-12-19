@@ -1,0 +1,6 @@
+# không đưa dữ liệu kế toán lên GitHub
+*.xlsx
+*.xls
+*.csv
+*.json
+*.pdf

@@ -1,0 +1,257 @@
+/* Giao diện, lưu dữ liệu trong trình duyệt (IndexedDB), nhập và xuất Excel */
+(function () {
+  'use strict';
+  const L = window.Logic, $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)], main = $('#main');
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const vnd = n => Math.round(+n || 0).toLocaleString('vi-VN'), dmy = s => s ? String(s).slice(0, 10).split('-').reverse().join('/') : '';
+  const today = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); };
+  const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  const LOAI = ['GTGT', 'TNCN', 'TNDN', 'Môn bài', 'Thuế cho thuê nhà', 'Khác'];
+  let ST = L.empty(), YEAR = +today().slice(0, 4), VIEW = 'home', FILES = [];
+  const FILT = {};
+
+  function toast(m, k) { const d = document.createElement('div'); d.className = 'toast ' + (k || ''); d.textContent = m; $('#toasts').append(d); setTimeout(() => d.remove(), k === 'err' ? 9000 : 4000); }
+
+  /* ================= LƯU TRỮ ================= */
+  // mỗi đường dẫn web (mỗi repository) có sổ riêng, dù chung tài khoản GitHub
+  const DBN = 'theo-doi-thue:' + location.pathname.replace(/[^/]*$/, '');
+  const open = () => new Promise((ok, no) => { const r = indexedDB.open(DBN, 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
+  let DB = null; const bc = 'BroadcastChannel' in window ? new BroadcastChannel(DBN) : null;
+  const load = () => new Promise((ok, no) => { const r = DB.transaction('kv').objectStore('kv').get('state'); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
+  const save = () => new Promise(ok => {
+    const t = DB.transaction('kv', 'readwrite'); t.objectStore('kv').put(ST, 'state');
+    t.oncomplete = () => { bc && bc.postMessage(1); ok(true); };
+    t.onerror = t.onabort = () => { toast('Không lưu được dữ liệu vào trình duyệt. Hãy bấm "Sao lưu dữ liệu" ngay.', 'err'); ok(false); };
+  });
+  function log(where, what) { ST.log.unshift({ t: new Date().toISOString(), where, what: String(what).slice(0, 400) }); if (ST.log.length > 3000) ST.log.length = 3000; }
+  async function commit(where, what) { if (where) log(where, what); const ok = await save(); shell(); return ok; }
+
+  /* ================= KHUNG ================= */
+  const NAV = [['home', 'Tổng quan'], ['nhap', 'Nhập file'], ['ban', 'Bán ra'], ['mua', 'Mua vào'], ['thue', 'Thuế đã nộp'], ['log', 'Nhật ký'], ['cai', 'Cài đặt']];
+  function years() { const s = new Set([+today().slice(0, 4), YEAR]); ['ban', 'mua'].forEach(k => ST[k].forEach(x => s.add(L.kyYear(L.ky(x))))); ST.thue.forEach(x => L.kyYear(x.q) && s.add(L.kyYear(x.q))); return [...s].sort(); }
+  function shell() {
+    $('#unit').textContent = ST.cfg.name; document.title = 'Theo dõi thuế · ' + ST.cfg.name;
+    $('#yearSel').innerHTML = years().map(y => `<option ${y === YEAR ? 'selected' : ''}>${y}</option>`).join('');
+    $('#nav').innerHTML = NAV.map(([k, l]) => `<button data-v="${k}" class="${k === VIEW ? 'on' : ''}" ${k === VIEW ? 'aria-current="page"' : ''}>${l}</button>`).join('');
+    $('#bakInfo').textContent = ST.lastBackup ? 'Sao lưu gần nhất ' + dmy(ST.lastBackup) : 'Chưa sao lưu lần nào';
+  }
+  function go(v) { VIEW = v; shell(); V[v](); window.scrollTo(0, 0); }
+  $('#nav').onclick = e => { const b = e.target.closest('[data-v]'); if (b) go(b.dataset.v); };
+  $('#yearSel').onchange = e => { YEAR = +e.target.value; go(VIEW); };
+  const head = (t, p, act) => `<div class="ph"><div><h1>${t}</h1><p>${p || ''}</p></div><div class="act">${act || ''}</div></div>`;
+
+  /* ================= BẢNG DÙNG CHUNG =================
+   * col: {k, l, t: text|num|date|sel, e: sửa được, o: danh sách, get, f: cột lọc} */
+  const raw = (c, x) => c.get ? c.get(x) : x[c.k];
+  function cell(c, x) {
+    const v = raw(c, x), a = `data-id="${esc(x.id)}" data-k="${c.k}" aria-label="${esc(c.l)}"`;
+    if (c.e) {
+      if (c.t === 'sel') { const o = c.o(); return `<td><select ${a}>${(o.includes(v || '') ? o : [v || '', ...o]).map(p => `<option ${p === (v || '') ? 'selected' : ''}>${esc(p)}</option>`).join('')}</select></td>`; }
+      if (c.t === 'date') return `<td><input type="date" ${a} value="${esc(v)}"></td>`;
+      if (c.t === 'num') return `<td class="n"><input class="n" inputmode="numeric" ${a} value="${v === '' || v == null ? '' : vnd(v)}"></td>`;
+      return `<td class="txt"><input class="w" ${a} value="${esc(v)}"></td>`;
+    }
+    if (c.t === 'num') return `<td class="n">${v === '' || v == null ? '' : vnd(v)}</td>`;
+    if (c.t === 'date') return `<td class="nw">${dmy(v)}</td>`;
+    return `<td class="${String(v || '').length > 12 ? 'txt' : ''}">${esc(v)}</td>`;
+  }
+  /** o: {name, coll, rows(), cols, del, add(), flags: [[nhãn, hàm]]} */
+  function table(box, o) {
+    const S = FILT[o.name] = FILT[o.name] || { q: '', f: {}, fl: '', max: 150 }, fc = o.cols.filter(c => c.f);
+    box.innerHTML = `<div class="card"><div class="row" style="margin:0 0 12px"><input type="search" placeholder="Tìm trong bảng" aria-label="Tìm trong bảng" class="q" value="${esc(S.q)}" style="flex:1;min-width:170px">
+      ${fc.map(c => `<select class="ff" data-k="${c.k}" aria-label="Lọc ${esc(c.l)}"></select>`).join('')}${o.flags ? `<select class="fl" aria-label="Lọc nhanh"><option value="">Tất cả dòng</option>${o.flags.map((f, i) => `<option value="${i}" ${S.fl === String(i) ? 'selected' : ''}>${f[0]}</option>`).join('')}</select>` : ''}
+      ${o.add ? '<button class="btn add">Thêm dòng</button>' : ''}<button class="btn sec xl">Tải Excel bảng này</button></div><div class="body"></div></div>`;
+    const view = () => {
+      const q = L.nk(S.q);
+      return o.rows().filter(x => (!q || L.nk(o.cols.map(c => c.t === 'date' ? dmy(raw(c, x)) : raw(c, x)).join(' ')).includes(q)) && fc.every(c => S.f[c.k] == null || S.f[c.k] === '' || String(raw(c, x) || '(trống)') === S.f[c.k]) && (!o.flags || S.fl === '' || o.flags[+S.fl][1](x)));
+    };
+    const draw = () => {
+      const R = view(), all = o.rows();
+      fc.forEach(c => { const vs = [...new Set(all.map(x => String(raw(c, x) || '(trống)')))].sort(); if (S.f[c.k] && !vs.includes(S.f[c.k])) S.f[c.k] = ''; box.querySelector(`.ff[data-k="${c.k}"]`).innerHTML = `<option value="">${esc(c.l)}: tất cả</option>` + vs.map(v => `<option ${v === S.f[c.k] ? 'selected' : ''}>${esc(v)}</option>`).join(''); });
+      const sums = o.cols.map((c, i) => i === 0 ? `<td class="nw">${R.length} dòng</td>` : c.t === 'num' && !c.nosum ? `<td class="n">${vnd(L.sum(R, x => raw(c, x)))}</td>` : '<td></td>').join('');
+      box.querySelector('.body').innerHTML = R.length ? `<div class="tw"><table><thead><tr>${o.cols.map(c => `<th class="${c.t === 'num' ? 'n' : ''}">${esc(c.l)}</th>`).join('')}${o.del ? '<th></th>' : ''}</tr></thead><tbody>${R.slice(0, S.max).map(x => `<tr>${o.cols.map(c => cell(c, x)).join('')}${o.del ? `<td><button class="btn sm sec del" data-del="${esc(x.id)}">Xóa</button></td>` : ''}</tr>`).join('')}<tr class="sum">${sums}${o.del ? '<td></td>' : ''}</tr></tbody></table></div>${R.length > S.max ? `<div class="row"><button class="btn sec more">Hiện thêm (${S.max}/${R.length})</button></div>` : ''}`
+        : `<div class="empty">${all.length ? 'Không có dòng nào khớp bộ lọc.' : o.empty || 'Chưa có dữ liệu.'}</div>`;
+    };
+    draw();
+    box.querySelector('.q').oninput = e => { S.q = e.target.value; draw(); };
+    box.querySelectorAll('.ff').forEach(s => s.onchange = () => { S.f[s.dataset.k] = s.value; draw(); });
+    if (o.flags) box.querySelector('.fl').onchange = e => { S.fl = e.target.value; draw(); };
+    if (o.add) box.querySelector('.add').onclick = async () => { const x = Object.assign({ id: uid() }, o.add()); ST[o.coll].unshift(x); S.q = ''; S.f = {}; S.fl = ''; await commit(o.title, 'Thêm dòng'); table(box, o); };
+    box.querySelector('.xl').onclick = () => { const wb = XLSX.utils.book_new(); sheet(wb, o.title, o.cols, view()); writeWb(wb, o.title); };
+    const body = box.querySelector('.body');
+    body.onclick = async e => {
+      if (e.target.closest('.more')) { S.max += 300; return draw(); }
+      const b = e.target.closest('[data-del]'); if (!b) return;
+      const i = ST[o.coll].findIndex(x => x.id === b.dataset.del), x = ST[o.coll][i]; if (i < 0 || !confirm('Xóa dòng này khỏi ' + o.title + '?')) return;
+      ST[o.coll].splice(i, 1);
+      await commit(o.title, 'Xóa: ' + o.cols.slice(0, 6).map(c => raw(c, x)).join(' | ')); draw(); if (o.after) o.after();
+    };
+    body.onchange = async e => {
+      const t = e.target, x = ST[o.coll].find(r => r.id === t.dataset.id); if (!x) return;
+      const c = o.cols.find(k => k.k === t.dataset.k), old = x[c.k]; let v = t.value.trim();
+      if (c.t === 'num') { v = v === '' ? '' : L.num(v); t.value = v === '' ? '' : vnd(v); }
+      if (c.t === 'date' && c.need && !v) { toast('Cần có ngày.', 'err'); t.value = old; return; }
+      x[c.k] = v; await commit(o.title, `${c.l}: ${old == null || old === '' ? '(trống)' : old} → ${v === '' ? '(trống)' : v}${x.no ? ' · HĐ ' + x.no : ''}`); if (o.after) o.after();
+    };
+  }
+
+  /* ================= CỘT TỪNG BẢNG ================= */
+  const MODE = () => ST.cfg.mode === 'thang' ? 'thang' : 'quy';
+  const months = () => [YEAR - 1, YEAR, YEAR + 1].flatMap(y => Array.from({ length: 12 }, (_, i) => `T${i + 1}/${y}`));
+  const quarters = () => [YEAR - 1, YEAR].flatMap(y => [1, 2, 3, 4].map(q => `Q${q}/${y}`));
+  const periods = () => [...(MODE() === 'thang' ? [...months(), ...quarters()] : [...quarters(), ...months()]), `Năm ${YEAR - 1}`, `Năm ${YEAR}`].filter(p => L.kyYear(p) <= YEAR);
+  const kyCol = { k: 'ky', l: 'Tháng kê khai', t: 'sel', e: 1, f: 1, get: L.ky, o: months };
+  const C = {
+    ban: [{ k: 'date', l: 'Ngày', t: 'date' }, { k: 'kh', l: 'Ký hiệu' }, { k: 'no', l: 'Số HĐ' }, { k: 'party', l: 'Người mua' }, { k: 'mst', l: 'MST' }, { k: 'item', l: 'Nội dung' }, { k: 'val', l: 'Chưa thuế', t: 'num' }, { k: 'rate', l: 'Thuế suất' }, { k: 'vat', l: 'VAT', t: 'num' }, { k: 'kt', l: 'Kê khai', t: 'sel', e: 1, f: 1, get: x => x.kt || 'Có', o: () => ['Có', 'Không'] }, { k: 'vatKK', l: 'VAT kê khai', t: 'num', get: x => x.kt === 'Không' ? 0 : x.vat }, { k: 'pl', l: 'Phân loại', f: 1 }, { k: 'status', l: 'Trạng thái' }, { k: 'gc', l: 'Ghi chú', e: 1 }, kyCol],
+    mua: [{ k: 'date', l: 'Ngày', t: 'date' }, { k: 'kh', l: 'Ký hiệu' }, { k: 'no', l: 'Số HĐ' }, { k: 'party', l: 'Người bán' }, { k: 'mst', l: 'MST' }, { k: 'item', l: 'Mặt hàng' }, { k: 'val', l: 'Chưa thuế', t: 'num' }, { k: 'rate', l: 'Thuế suất' }, { k: 'vat', l: 'VAT', t: 'num' }, { k: 'kt', l: 'Kê khai', t: 'sel', e: 1, f: 1, get: x => x.kt || 'Có', o: () => ['Có', 'Không'] }, { k: 'vatKK', l: 'VAT kê khai', t: 'num', get: x => x.kt === 'Không' ? 0 : x.vat }, { k: 'pl', l: 'Phân loại', f: 1 }, { k: 'status', l: 'Trạng thái' }, { k: 'gc', l: 'Ghi chú', e: 1 }, kyCol],
+    thue: [{ k: 'date', l: 'Ngày nộp', t: 'date', e: 1, need: 1 }, { k: 'q', l: 'Kỳ thuế', t: 'sel', e: 1, f: 1, o: periods }, { k: 'loai', l: 'Loại thuế', t: 'sel', e: 1, f: 1, o: () => LOAI }, { k: 'amt', l: 'Số tiền', t: 'num', e: 1 }, { k: 'ref', l: 'Số chứng từ', e: 1 }, { k: 'note', l: 'Ghi chú', e: 1 }],
+    log: [{ k: 't', l: 'Thời gian', get: x => new Date(x.t).toLocaleString('vi-VN') }, { k: 'where', l: 'Mục', f: 1 }, { k: 'what', l: 'Nội dung' }],
+    vat: [{ k: 'q', l: 'Kỳ' }, { k: 'ds', l: 'Doanh số chưa thuế', t: 'num' }, { k: 'ra', l: 'VAT đầu ra', t: 'num' }, { k: 'vao', l: 'VAT đầu vào', t: 'num' }, { k: 'dau', l: 'Khấu trừ kỳ trước', t: 'num', nosum: 1 }, { k: 'phai', l: 'Phải nộp', t: 'num' }, { k: 'chuyen', l: 'Chuyển kỳ sau', t: 'num', nosum: 1 }, { k: 'nop', l: 'Đã nộp', t: 'num' }, { k: 'con', l: 'Còn lại', t: 'num' }]
+  };
+  // khai theo quý thì bảng tháng chỉ để tham khảo: không có số đã nộp / còn lại
+  const vatCols = by => by === 'thang' && MODE() === 'quy' ? C.vat.filter(c => !['nop', 'con'].includes(c.k)) : C.vat;
+  const ROWS = { ban: () => ST.ban.filter(x => L.kyYear(L.ky(x)) === YEAR), mua: () => ST.mua.filter(x => L.kyYear(L.ky(x)) === YEAR), thue: () => ST.thue.filter(x => L.kyYear(x.q) === YEAR), log: () => ST.log };
+  const desc = f => () => f().sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : 0);
+  /** kỳ liền trước hôm nay (kỳ thường đang cần nộp) */
+  function lastPeriod() { let y = +today().slice(0, 4), m = +today().slice(5, 7); if (y !== YEAR) return MODE() === 'thang' ? `T12/${YEAR}` : `Q4/${YEAR}`; if (MODE() === 'thang') return m > 1 ? `T${m - 1}/${y}` : `T12/${y - 1}`; const q = Math.ceil(m / 3); return q > 1 ? `Q${q - 1}/${y}` : `Q4/${y - 1}`; }
+
+  /* ================= CÁC TRANG ================= */
+  function vatTable(by) {
+    const R = L.vat(ST, YEAR, by), K = vatCols(by), note = by === 'thang' && MODE() === 'quy' ? '<p class="sub">Đơn vị đang khai theo quý, nên bảng tháng chỉ để tham khảo. Số chính thức xem ở bảng quý.</p>' : by === 'quy' && MODE() === 'thang' ? '<p class="sub">Đơn vị đang khai theo tháng, nên bảng quý chỉ để tham khảo. Số chính thức xem ở bảng tháng.</p>' : '';
+    return `<div class="card"><h2>VAT theo ${by === 'thang' ? 'tháng' : 'quý'}</h2>${note}<div class="tw"><table><thead><tr>${K.map(c => `<th class="${c.t ? 'n' : ''}">${c.l}</th>`).join('')}</tr></thead><tbody>${R.map(r => `<tr class="${r.ra || r.vao || r.nop || r.dau ? '' : 'dim'}">${K.map(c => c.t ? `<td class="n">${['phai', 'con'].includes(c.k) && r[c.k] ? `<b>${vnd(r[c.k])}</b>` : vnd(r[c.k])}</td>` : `<td><b>${r.q}</b></td>`).join('')}</tr>`).join('')}<tr class="sum">${K.map(c => !c.t ? '<td>Cả năm</td>' : c.nosum ? '<td></td>' : `<td class="n">${vnd(L.sum(R, r => r[c.k]))}</td>`).join('')}</tr></tbody></table></div></div>`;
+  }
+  const V = {
+    home() {
+      const Q = L.vat(ST, YEAR, MODE()), T = k => L.sum(Q, q => q[k]), con = T('con'), end = Q[Q.length - 1].chuyen, has = ST.ban.length + ST.mua.length > 0, old = !ST.lastBackup || (Date.parse(today()) - Date.parse(ST.lastBackup)) / 864e5 >= 7;
+      const X = LOAI.map(l => [l, L.sum(ROWS.thue().filter(t => t.loai === l), t => t.amt)]).filter(x => x[1]), td = [];
+      if (!has) td.push(['cai', 'Nhập tên đơn vị và chọn kỳ khai thuế', 'Theo quý hoặc theo tháng'], ['nhap', 'Nhập bảng kê bán ra, mua vào', 'Kéo thả file Excel vào web']);
+      Q.filter(q => q.con > 0 && q.q !== Q[Q.length - 1].q || q.con > 0 && YEAR < +today().slice(0, 4)).forEach(q => { const m = L.kyMonth(q.q), now = +today().slice(0, 4) * 12 + +today().slice(5, 7); if (YEAR * 12 + m < now) td.push(['thue', `${q.q} còn ${vnd(q.con)} chưa ghi nộp`, 'Bấm để ghi khoản đã nộp']); });
+      if (has && old) td.push(['cai', 'Nên sao lưu dữ liệu', 'Dữ liệu chỉ nằm trong trình duyệt này']);
+      main.innerHTML = head('Tổng quan ' + YEAR, `${esc(ST.cfg.name)}, khai thuế theo ${MODE() === 'thang' ? 'tháng' : 'quý'}`) + `<div class="kpis">
+        <div class="kpi k1"><div class="l">${con < 0 ? 'VAT đã nộp thừa' : 'VAT còn phải nộp'}</div><div class="v">${vnd(Math.abs(con))}</div><div class="s">phải nộp ${vnd(T('phai'))}</div></div>
+        <div class="kpi"><div class="l">VAT đầu ra</div><div class="v">${vnd(T('ra'))}</div><div class="s">${vnd(ROWS.ban().filter(x => x.kt !== 'Không').length)} hóa đơn kê khai</div></div>
+        <div class="kpi"><div class="l">VAT đầu vào</div><div class="v">${vnd(T('vao'))}</div><div class="s">${vnd(ROWS.mua().filter(x => x.kt !== 'Không').length)} hóa đơn kê khai</div></div>
+        <div class="kpi"><div class="l">VAT đã nộp</div><div class="v">${vnd(T('nop'))}</div><div class="s">${end ? 'còn khấu trừ chuyển sau ' + vnd(end) : 'loại thuế GTGT'}</div></div></div>
+        ${vatTable('quy')}${vatTable('thang')}
+        <div class="cols"><div class="card"><h2>Thuế đã nộp theo loại</h2>${X.length ? `<div class="tw"><table><tbody>${X.map(x => `<tr><td>${x[0]}</td><td class="n">${vnd(x[1])}</td></tr>`).join('')}<tr class="sum"><td>Cộng</td><td class="n">${vnd(L.sum(X, x => x[1]))}</td></tr></tbody></table></div>` : '<div class="empty">Chưa ghi khoản nào trong năm.</div>'}</div>
+        <div class="card"><h2>Việc cần làm</h2>${td.map(t => `<button class="todo" data-go="${t[0]}"><b>${t[1]}</b><span>${t[2]}</span></button>`).join('') || '<div class="empty">Không có việc nào đang chờ.</div>'}${has ? '' : '<div class="row"><button class="btn sec" id="demo">Nạp dữ liệu mẫu để xem thử</button></div>'}</div></div>`;
+      $$('[data-go]').forEach(b => b.onclick = () => go(b.dataset.go)); if ($('#demo')) $('#demo').onclick = demo;
+    },
+    nhap() {
+      main.innerHTML = head('Nhập file', 'Dùng được file tải từ trang hóa đơn điện tử. Một file có cả sheet bán và mua cũng được. Nếu có cột PHÂN LOẠI, web theo đó để biết dòng nào kê khai.', '<button class="btn sec" id="tpl">Tải file mẫu</button>') +
+        `<div class="card"><label class="drop" id="drop"><b>Kéo thả hoặc bấm để chọn file</b>.xlsx, .xls, .csv, chọn nhiều file cùng lúc được<input type="file" id="fi" multiple accept=".xlsx,.xls,.csv"></label></div><div id="fl"></div>`;
+      const d = $('#drop');['dragenter', 'dragover'].forEach(e => d.addEventListener(e, ev => { ev.preventDefault(); d.classList.add('hover'); }));['dragleave', 'drop'].forEach(e => d.addEventListener(e, ev => { ev.preventDefault(); d.classList.remove('hover'); }));
+      d.addEventListener('drop', ev => addFiles(ev.dataTransfer.files)); $('#fi').onchange = async e => { await addFiles(e.target.files); e.target.value = ''; }; $('#tpl').onclick = template; drawFiles();
+    },
+    ban() { page('Bán ra', 'Chọn "Không" ở cột Kê khai cho hóa đơn không tính vào kỳ. Đổi tháng kê khai nếu khai vào kỳ khác ngày hóa đơn.'); table($('#tb'), { name: 'ban', title: 'Bán ra', coll: 'ban', rows: desc(ROWS.ban), cols: C.ban, del: 1, empty: 'Chưa có hóa đơn bán ra. Vào Nhập file để thêm.' }); },
+    mua() { page('Mua vào', 'Chọn "Không" ở cột Kê khai cho hóa đơn không khấu trừ. Đổi tháng kê khai nếu khai vào kỳ khác.'); table($('#tb'), { name: 'mua', title: 'Mua vào', coll: 'mua', rows: desc(ROWS.mua), cols: C.mua, del: 1, empty: 'Chưa có hóa đơn mua vào. Vào Nhập file để thêm.' }); },
+    thue() { page('Thuế đã nộp', 'Bấm Thêm dòng rồi điền ngày, kỳ và số tiền. Loại GTGT được trừ vào VAT phải nộp của kỳ tương ứng.'); table($('#tb'), { name: 'thue', title: 'Thuế đã nộp', coll: 'thue', rows: desc(ROWS.thue), cols: C.thue, del: 1, add: () => { const p = lastPeriod(); return { date: today(), q: L.kyYear(p) === YEAR ? p : MODE() === 'thang' ? `T1/${YEAR}` : `Q1/${YEAR}`, loai: 'GTGT', amt: '', ref: '', note: '' }; } }); },
+    log() { page('Nhật ký', 'Các thay đổi thực hiện trên trình duyệt này, giữ 3.000 dòng gần nhất.'); table($('#tb'), { name: 'log', title: 'Nhật ký', coll: 'log', rows: ROWS.log, cols: C.log }); },
+    cai() {
+      const c = ST.cfg;
+      main.innerHTML = head('Cài đặt', 'Cài đặt và dữ liệu chỉ lưu trong trình duyệt này, không nằm trong mã nguồn trên GitHub.') + `
+        <div class="card"><h2>Đơn vị</h2><div class="grid"><label>Tên đơn vị<input id="cn" value="${esc(c.name)}"></label><label>Mã số thuế<input id="ct" value="${esc(c.mst)}"></label><label>Khai thuế GTGT theo<select id="cm"><option value="quy" ${MODE() === 'quy' ? 'selected' : ''}>Quý</option><option value="thang" ${MODE() === 'thang' ? 'selected' : ''}>Tháng</option></select></label><label>VAT còn được khấu trừ đầu năm ${YEAR}<input id="co" inputmode="numeric" value="${vnd(c.openVat[YEAR])}"></label></div><div class="row"><button class="btn" id="cs">Lưu cài đặt</button></div></div>
+        <div class="card"><h2>Sao lưu và khôi phục</h2><p class="sub">Xóa dữ liệu duyệt web sẽ mất sổ. Hãy sao lưu thường xuyên. Muốn chuyển sang máy khác thì khôi phục file này trên máy đó.</p><div class="row"><button class="btn sec" id="b1">Sao lưu dữ liệu</button><label class="btn sec">Khôi phục từ file<input type="file" class="hide" id="b2" accept=".json"></label><button class="btn sec del" id="b3">Xóa toàn bộ dữ liệu</button></div></div>`;
+      $('#cs').onclick = async () => { c.name = $('#cn').value.trim() || 'Đơn vị'; c.mst = $('#ct').value.trim(); c.mode = $('#cm').value; c.openVat[YEAR] = Math.abs(L.num($('#co').value)); await commit('Cài đặt', `Lưu cài đặt: khai theo ${c.mode === 'thang' ? 'tháng' : 'quý'}, khấu trừ đầu năm ${YEAR} ${vnd(c.openVat[YEAR])}`); toast('Đã lưu cài đặt', 'ok'); V.cai(); };
+      $('#b1').onclick = backup;
+      $('#b2').onchange = async e => {
+        const f = e.target.files[0]; e.target.value = ''; if (!f) return; let o; try { o = JSON.parse(await f.text()); } catch (er) { return toast('File không đọc được.', 'err'); }
+        if (!o || o.v !== 1 || o.app !== 'thue' || !o.cfg || !['ban', 'mua', 'thue', 'log'].every(k => Array.isArray(o[k])) || !['ban', 'mua'].every(k => o[k].every(x => x && /^\d{4}-\d\d-\d\d$/.test(x.date)))) return toast('Đây không phải file sao lưu của web này.', 'err');
+        if (!confirm(`Thay toàn bộ dữ liệu hiện tại bằng bản sao lưu của "${o.cfg.name}"?`)) return; ST = Object.assign(L.empty(), o); ST.cfg.openVat = ST.cfg.openVat || {}; await commit('Cài đặt', 'Khôi phục từ ' + f.name); toast('Đã khôi phục', 'ok'); go('home');
+      };
+      $('#b3').onclick = async () => { if (!confirm('Xóa toàn bộ dữ liệu và cài đặt trong trình duyệt này? Không lấy lại được nếu chưa sao lưu.')) return; ST = L.empty(); FILES = []; await commit(); go('home'); };
+    }
+  };
+  function page(t, p) { main.innerHTML = head(t + (VIEW === 'log' ? '' : ' ' + YEAR), p) + '<div id="tb"></div>'; }
+
+  /* ================= NHẬP FILE ================= */
+  async function readRows(f) {
+    const buf = await f.arrayBuffer(), csv = /\.csv$/i.test(f.name);
+    const wb = csv ? XLSX.read(new TextDecoder('utf-8').decode(buf).replace(/^\uFEFF/, ''), { type: 'string', raw: true }) : XLSX.read(buf, { type: 'array' });
+    const all = wb.SheetNames.map(n => { const rows = XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: true, defval: null, blankrows: true }); return { sheet: n, rows, d: L.detect(rows, { own: ST.cfg.mst, sheet: n + ' ' + f.name }) }; }).filter(x => x.rows.length);
+    const ok = all.filter(x => x.d.ok); return ok.length ? ok : all.sort((a, b) => b.d.s - a.d.s).slice(0, 1); // mỗi sheet nhận ra được là một bảng riêng
+  }
+  async function addFiles(list) {
+    for (const f of [...list]) { try { const A = await readRows(f); if (!A.length) throw new Error('file trống'); A.forEach(r => { const x = { id: uid(), name: f.name + (A.length > 1 ? ' › ' + r.sheet : ''), rows: r.rows, d: r.d, off: new Set() }; preset(x); FILES.push(x); }); } catch (e) { toast('Không đọc được "' + f.name + '": ' + (e.message || e), 'err'); } }
+    drawFiles();
+  }
+  function preset(x) { x.off = new Set(); if (x.d.ok) L.parse(x.d.kind, x.rows, x.d).forEach((r, i) => { if (r.kt === 'Không') x.off.add(i); }); }
+  function analyse(x) { const k = x.d.kind, have = new Set(ST[k].map(r => L.invKey(k, r))); return L.parse(k, x.rows, x.d).map((r, i) => Object.assign(r, { i, dup: have.has(L.invKey(k, r)) })); }
+  function drawFiles() {
+    const box = $('#fl'); if (!box) return;
+    box.innerHTML = (FILES.length > 1 ? '<div class="row" style="margin:0 0 14px"><button class="btn" id="all">Ghi tất cả file</button></div>' : '') + FILES.map(x => {
+      const k = x.d.kind, H = L.headerOf(x.rows, x.d), R = x.d.ok ? analyse(x) : [], N = R.filter(r => !r.dup), W = N.filter(r => !x.off.has(r.i)), off = N.length - W.length; x.ready = N.length > 0;
+      const cols = [['date', 'Ngày'], ['no', 'Số HĐ'], ['party', k === 'ban' ? 'Người mua' : 'Người bán'], ['item', 'Nội dung'], ['val', 'Chưa thuế', 1], ['rate', 'Thuế suất'], ['vat', 'VAT', 1], ['pl', 'Phân loại'], ['status', 'Trạng thái']];
+      return `<div class="card" data-f="${x.id}"><h2>${esc(x.name)}</h2><div class="row" style="margin-top:0"><label>Loại file <select class="kd">${Object.keys(L.KIND).map(q => `<option value="${q}" ${q === k ? 'selected' : ''}>${L.KIND[q]}</option>`).join('')}</select></label>
+        <span class="chip">${R.length} ${k === 'ban' ? 'hóa đơn' : 'dòng'}</span><span class="chip">${R.length - N.length} đã có</span><span class="chip ok">${N.length} mới</span><span class="chip l">Kê khai: ${W.length} dòng, chưa thuế ${vnd(L.sum(W, r => r.val))}, VAT ${vnd(L.sum(W, r => r.vat))}</span></div>
+        ${!x.d.ok ? '<div class="note err">Chưa nhận ra đủ cột. Mở "Chọn cột" bên dưới và chỉ cột tương ứng.</div>' : !R.length ? '<div class="note warn">Không có dòng nào có đủ ngày và số hóa đơn. Kiểm tra lại dòng tiêu đề và cột.</div>' : ''}${off ? `<div class="note warn"><b>${off} dòng không kê khai</b>, VAT ${vnd(L.sum(N.filter(r => x.off.has(r.i)), r => r.vat))}: ${esc(Object.entries(N.filter(r => x.off.has(r.i)).reduce((m, r) => { const w = r.kt === 'Không' ? r.why : 'bỏ chọn tay'; m[w] = (m[w] || 0) + 1; return m; }, {})).map(e => e[0] + ' (' + e[1] + ')').join(', '))}. Vẫn lưu vào sổ nhưng không tính thuế. Tick lại nếu cần kê khai.</div>` : ''}${W.some(r => /^Kiểm tra/.test(r.why)) ? `<div class="note">${W.filter(r => /^Kiểm tra/.test(r.why)).length} hóa đơn thay thế hoặc điều chỉnh đang được kê khai. Kiểm tra xem có thuộc kỳ này không.</div>` : ''}
+        <details ${x.d.ok ? '' : 'open'}><summary>Chọn cột</summary><div class="grid"><label>Dòng tiêu đề<input type="number" class="hr" min="1" value="${x.d.hdr + 1}"></label>${L.FIELDS[k].map(f => `<label>${f.l}${f.req ? ' *' : ''}<select class="mp" data-k="${f.k}"><option value="-1">(không có)</option>${H.map((h, j) => h == null || h === '' ? '' : `<option value="${j}" ${x.d.map[f.k] === j ? 'selected' : ''}>${esc(String(h).slice(0, 50))}</option>`).join('')}</select></label>`).join('')}</div></details>
+        ${N.length ? `<div class="tw" style="max-height:380px"><table><thead><tr><th>Kê khai</th>${cols.map(c => `<th class="${c[2] ? 'n' : ''}">${c[1]}</th>`).join('')}</tr></thead><tbody>${[...N].sort((a, b) => x.off.has(b.i) - x.off.has(a.i) || /^Kiểm tra/.test(b.why) - /^Kiểm tra/.test(a.why) || !!b.pl - !!a.pl || a.i - b.i).slice(0, 200).map(r => `<tr class="${x.off.has(r.i) ? 'dim' : ''}"><td><input type="checkbox" class="ck" data-i="${r.i}" ${x.off.has(r.i) ? '' : 'checked'} aria-label="Kê khai dòng này"></td>${cols.map(c => c[2] ? `<td class="n">${vnd(r[c[0]])}</td>` : `<td class="${['item', 'party'].includes(c[0]) ? 'txt' : 'nw'}">${esc(c[0] === 'date' ? dmy(r.date) : r[c[0]])}</td>`).join('')}</tr>`).join('')}</tbody></table></div>${N.length > 200 ? `<p class="muted">Đang hiện 200/${N.length} dòng mới, dòng cần xem ở trên cùng. Khi ghi sẽ ghi đủ.</p>` : ''}` : ''}
+        <div class="row"><button class="btn wr" ${x.ready ? '' : 'disabled'}>Ghi ${N.length} dòng</button><button class="btn sec rmf">Bỏ file này</button></div></div>`;
+    }).join('');
+    if ($('#all')) $('#all').onclick = async () => { for (const x of FILES.filter(f => f.ready)) await write(x); drawFiles(); };
+    $$('[data-f]').forEach(el => {
+      const x = FILES.find(f => f.id === el.dataset.f), q = s => el.querySelector(s);
+      q('.kd').onchange = e => { x.d = L.detect(x.rows, { only: e.target.value }); preset(x); drawFiles(); };
+      q('.hr').onchange = e => { const h = Math.min(x.rows.length, Math.max(1, +e.target.value || 1)) - 1, map = L.mapCols(x.d.kind, x.rows[h] || []); x.d = { kind: x.d.kind, hdr: h, two: false, map, ok: L.okMap(x.d.kind, map) }; preset(x); drawFiles(); };
+      el.querySelectorAll('.mp').forEach(s => s.onchange = () => { x.d.map[s.dataset.k] = +s.value; x.d.ok = L.okMap(x.d.kind, x.d.map); preset(x); drawFiles(); });
+      el.querySelectorAll('.ck').forEach(c => c.onchange = () => { c.checked ? x.off.delete(+c.dataset.i) : x.off.add(+c.dataset.i); const top = q('.tw').scrollTop; drawFiles(); const n = $(`[data-f="${x.id}"] .tw`); if (n) n.scrollTop = top; });
+      q('.wr').onclick = async e => { e.target.disabled = true; await write(x); drawFiles(); }; q('.rmf').onclick = () => { FILES = FILES.filter(f => f !== x); drawFiles(); };
+    });
+  }
+  async function write(x) {
+    const k = x.d.kind, N = analyse(x).filter(r => !r.dup), own = L.ownOf(x.rows, x.d); FILES = FILES.filter(f => f !== x); if (!N.length) return;
+    if (own && !ST.cfg.mst) { ST.cfg.mst = own.mst; if (ST.cfg.name === 'Đơn vị mới') ST.cfg.name = own.name; }
+    N.forEach(r => { const o = Object.assign({ id: uid() }, r, { kt: x.off.has(r.i) ? 'Không' : 'Có' }); delete o.i; delete o.dup; delete o.why; ST[k].push(o); });
+    const W = N.filter(r => !x.off.has(r.i)); if (await commit(L.KIND[k], `Thêm ${N.length} dòng từ ${x.name}, kê khai ${W.length} dòng, VAT ${vnd(L.sum(W, r => r.vat))}`)) toast(`${L.KIND[k]}: đã thêm ${N.length} dòng`, 'ok');
+  }
+
+  /* ================= XUẤT EXCEL ================= */
+  const safe = s => String(s).replace(/[^\p{L}\p{N} _.-]/gu, ' ').replace(/\s+/g, ' ').trim();
+  const writeWb = (wb, n) => XLSX.writeFile(wb, `${safe(n)} - ${safe(ST.cfg.name)} ${YEAR}.xlsx`);
+  function sheet(wb, name, cols, rows) {
+    const aoa = [cols.map(c => c.l)], N = rows.length;
+    const ws = XLSX.utils.aoa_to_sheet(aoa), at = (r, c) => XLSX.utils.encode_cell({ r, c });
+    rows.forEach((x, i) => cols.forEach((c, j) => { const v = raw(c, x); if (v == null || v === '') return; ws[at(i + 1, j)] = c.t === 'num' ? { t: 'n', v: +v || 0, z: '#,##0' } : c.t === 'date' && L.ymd(v) ? { t: 'n', v: L.serial(v), z: 'dd/mm/yyyy' } : { t: 's', v: String(v) }; }));
+    if (N) { ws[at(N + 1, 0)] = { t: 's', v: 'CỘNG' }; cols.forEach((c, j) => { if (j && c.t === 'num' && !c.nosum) { const l = XLSX.utils.encode_col(j); ws[at(N + 1, j)] = { t: 'n', v: L.sum(rows, x => raw(c, x)), f: `SUM(${l}2:${l}${N + 1})`, z: '#,##0' }; } }); }
+    ws['!ref'] = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: N ? N + 1 : 0, c: cols.length - 1 } });
+    ws['!cols'] = cols.map(c => ({ wch: c.t === 'num' ? 17 : c.t === 'date' ? 12 : Math.min(45, Math.max(c.l.length + 3, ...rows.slice(0, 200).map(x => String(raw(c, x) || '').length + 1))) }));
+    if (N) ws['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: N, c: cols.length - 1 } }) };
+    XLSX.utils.book_append_sheet(wb, ws, name.slice(0, 31));
+  }
+  function exportAll() {
+    const wb = XLSX.utils.book_new();
+    sheet(wb, 'VAT theo quý', vatCols('quy'), L.vat(ST, YEAR, 'quy')); sheet(wb, 'VAT theo tháng', vatCols('thang'), L.vat(ST, YEAR, 'thang'));
+    sheet(wb, 'Bán ra', C.ban, ROWS.ban()); sheet(wb, 'Mua vào', C.mua, ROWS.mua()); sheet(wb, 'Thuế đã nộp', C.thue, ROWS.thue()); sheet(wb, 'Nhật ký', C.log, ROWS.log());
+    writeWb(wb, 'Theo dõi thuế');
+  }
+  function template() {
+    const wb = XLSX.utils.book_new(), S = (k, h, r) => { const ws = XLSX.utils.aoa_to_sheet([h, r]); ws['!cols'] = h.map(x => ({ wch: x.length + 8 })); XLSX.utils.book_append_sheet(wb, ws, k); };
+    S('Bán ra', ['Ký hiệu', 'Số hóa đơn', 'Ngày hóa đơn', 'MST người mua', 'Tên người mua', 'Mặt hàng', 'Tiền chưa thuế', 'Thuế suất', 'Tiền thuế GTGT', 'Trạng thái'], ['1C26TAA', '1', '05/10/2026', '', 'Khách lẻ', 'Dịch vụ', 1000000, '8%', 80000, 'Hóa đơn mới']);
+    S('Mua vào', ['Ký hiệu', 'Số hóa đơn', 'Ngày hóa đơn', 'MST người bán', 'Tên người bán', 'Mặt hàng', 'Tiền chưa thuế', 'Thuế suất', 'Tiền thuế GTGT'], ['1C26TBB', '15', '07/10/2026', '0000000000', 'Công ty mẫu', 'Tiền điện tháng 9', 2000000, '8%', 160000]);
+    XLSX.writeFile(wb, 'File mau nhap lieu.xlsx'); toast('File mẫu có 2 sheet, nhập cả file một lần được.');
+  }
+  async function backup() {
+    const a = document.createElement('a'); ST.lastBackup = today(); a.href = URL.createObjectURL(new Blob([JSON.stringify(ST)], { type: 'application/json' })); a.download = `Sao luu ${safe(ST.cfg.name)} ${today()}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); await commit();
+  }
+  $('#dlAll').onclick = exportAll; $('#dlBak').onclick = backup;
+  $('#dlAll').onclick = exportAll; $('#dlBak').onclick = backup;
+
+  /* ================= DỮ LIỆU MẪU (tự bịa) ================= */
+  async function demo() {
+    const y = YEAR; ST = L.empty(); ST.cfg.name = 'Đơn vị mẫu'; ST.cfg.mode = 'quy';
+    const inv = (no, m, d, party, item, val) => ({ id: uid(), kh: '1C' + String(y).slice(2) + 'TAA', no: String(no), date: `${y}-${String(m).padStart(2, '0')}-${d}`, mst: '', party, item, val, rate: '8%', vat: Math.round(val * .08), status: '' });
+    for (let m = 1; m <= 6; m++) { ST.ban.push(inv(m * 2 - 1, m, '10', 'Khách lẻ', 'Dịch vụ', 180e6 + m * 4e6), inv(m * 2, m, '24', 'Công ty Khách Hàng Mẫu', 'Dịch vụ', 95e6)); ST.mua.push(inv(500 + m, m, '08', 'Công ty Điện Mẫu', 'Tiền điện tháng ' + m, 11e6), inv(600 + m, m, '15', 'Công ty Hàng Hóa Mẫu', 'Hàng hóa', m === 4 ? 420e6 : 120e6)); }
+    ST.thue.push({ id: uid(), date: `${y}-04-25`, q: `Q1/${y}`, loai: 'GTGT', amt: Math.round(L.vat(ST, y, 'quy')[0].phai), ref: 'CT001', note: 'Dữ liệu mẫu' }, { id: uid(), date: `${y}-01-20`, q: `Năm ${y}`, loai: 'Khác', amt: 1e6, ref: 'CT002', note: 'Dữ liệu mẫu' });
+    await commit('Cài đặt', 'Nạp dữ liệu mẫu'); toast('Đã nạp dữ liệu mẫu. Xóa ở Cài đặt trước khi dùng thật.', 'ok'); go('home');
+  }
+
+  /* ================= KHỞI ĐỘNG ================= */
+  window.addEventListener('error', e => toast('Lỗi: ' + e.message, 'err')); window.addEventListener('unhandledrejection', e => toast('Lỗi: ' + (e.reason && e.reason.message || e.reason), 'err'));
+  (async () => {
+    try { DB = await open(); const s = await load(); if (s) ST = Object.assign(L.empty(), s); } catch (e) { main.innerHTML = '<div class="note err">Trình duyệt không cho lưu dữ liệu (có thể đang ở chế độ ẩn danh). Hãy mở bằng cửa sổ thường.</div>'; return; }
+    if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => { });
+    if (bc) bc.onmessage = async () => { ST = Object.assign(L.empty(), await load()); if (VIEW !== 'cai') go(VIEW); else toast('Dữ liệu vừa đổi ở tab khác. Mở lại mục Cài đặt trước khi lưu.', 'err'); };
+    go('home');
+  })();
+})();
