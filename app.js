@@ -12,7 +12,7 @@
   let ALL = { v: 2, app: 'thue', cur: '', cos: [newCo()], lastBackup: '' }, ST = ALL.cos[0], YEAR = +today().slice(0, 4), VIEW = 'home', FILES = [];
   const FILT = {};
 
-  function toast(m, k) { const d = document.createElement('div'); d.className = 'toast ' + (k || ''); d.textContent = m; $('#toasts').append(d); setTimeout(() => d.remove(), k === 'err' ? 9000 : 4000); }
+  function toast(m, k) { const d = document.createElement('div'); d.className = 'toast ' + (k || ''); d.textContent = m; $('#toasts').append(d); while ($('#toasts').children.length > 2) $('#toasts').firstChild.remove(); setTimeout(() => d.remove(), k === 'err' ? 9000 : 4000); }
 
   /* ================= LƯU TRỮ ================= */
   // mỗi đường dẫn web (mỗi repository) có sổ riêng, dù chung tài khoản GitHub
