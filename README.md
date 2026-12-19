@@ -16,12 +16,22 @@ Web theo dõi hóa đơn bán ra, mua vào, VAT phải nộp từng quý, từng
 3. **Thuế đã nộp**: bấm Thêm dòng để ghi từng khoản đã nộp.
 4. **Tải Excel cả năm** ở cuối menu.
 
+## Nhiều công ty
+
+- Mỗi công ty là một sổ riêng, chọn ở ô **Công ty** trên menu.
+- Khi nhập file, web nhận ra công ty theo mã số thuế trong file và tự tạo nếu chưa có.
+- Trang **Các công ty** cho xem từng công ty phải nộp bao nhiêu theo năm, tháng hoặc quý. Mỗi công ty tính riêng, không bù trừ cho nhau.
+
 ## Dữ liệu nằm ở đâu
 
 - Dữ liệu chỉ lưu trong trình duyệt trên máy đang dùng. Người khác mở link sẽ thấy web trống.
 - Xóa dữ liệu duyệt web là mất sổ. Hãy bấm **Sao lưu dữ liệu** thường xuyên và cất file ở nơi an toàn.
 - **Không tải file sao lưu hay bảng kê lên GitHub.** File `.gitignore` chỉ chặn khi dùng lệnh git, không chặn khi kéo thả trên trang web GitHub.
 - Mỗi repository là một sổ riêng. Đổi tên repository sẽ thành sổ trống, nên sao lưu trước rồi khôi phục lại.
+
+## Xóa file đã nhập
+
+Vào **Nhập file**, kéo xuống **File đã nhập**, bấm **Xóa** ở file cần bỏ. Mọi dòng lấy từ file đó sẽ bị xóa, file khác giữ nguyên.
 
 ## Dòng nào được kê khai
 
@@ -32,8 +42,9 @@ Web theo dõi hóa đơn bán ra, mua vào, VAT phải nộp từng quý, từng
 ## Cách tính
 
 - **Phải nộp** của mỗi kỳ = VAT đầu ra − VAT đầu vào được khấu trừ − phần còn khấu trừ từ kỳ trước. Nếu âm thì kỳ đó nộp 0 và phần âm chuyển sang kỳ sau.
+- Kỳ nào có file **tờ khai 01/GTGT** thì lấy số trên tờ khai, kể cả khấu trừ kỳ trước [22] và chuyển kỳ sau [43]. Kỳ chưa có tờ khai thì tính từ hóa đơn. Thiếu dữ liệu các kỳ trước thì web báo số tạm tính.
 - Hóa đơn tính vào **tháng kê khai**, mặc định là tháng trên hóa đơn và sửa được trong bảng.
-- Tổng phải nộp theo tháng và theo quý có thể khác nhau, vì phần khấu trừ được chuyển theo từng kỳ. Số chính thức là bảng đúng với kỳ khai đã chọn trong Cài đặt.
+- Công ty khai theo tháng thì số quý là cộng của 3 tháng. Công ty khai theo quý thì bảng tháng chỉ để tham khảo.
 
 Số liệu dùng để theo dõi nội bộ. Hãy đối chiếu với tờ khai trước khi nộp thuế.
 

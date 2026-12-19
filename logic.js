@@ -35,7 +35,7 @@
   /* ---------- nhận diện cột ---------- */
   const F = (k, l, res, req) => ({ k, l, res, req });
   const INV = [F('kh', 'Ký hiệu', [/^ky hieu(?! mau)/]), F('no', 'Số hóa đơn', [/^so (hoa don|hd)\b/, /invoice no/], 1), F('date', 'Ngày hóa đơn', [/^ngay (lap|hoa don|hd|phat hanh)/, /^ngay/], 1)];
-  const MONEY = [F('val', 'Tiền chưa thuế', [/(chua (co )?thue|truoc thue)/, /doanh so|doanh thu|thanh tien|gia tri h/], 1), F('rate', 'Thuế suất', [/thue suat/]), F('vat', 'Tiền thuế GTGT', [/tien thue/, /thue gtgt/, /^thue$|^vat$/], 1), F('status', 'Trạng thái', [/trang thai|tinh trang/]), F('pl', 'Phân loại', [/^phan loai/]), F('gc', 'Ghi chú', [/^ghi chu/])];
+  const MONEY = [F('val', 'Tiền chưa thuế', [/(chua (co )?thue|truoc thue)/, /doanh so|doanh thu|thanh tien|gia tri h/], 1), F('rate', 'Thuế suất', [/thue suat/]), F('vat', 'Tiền thuế GTGT', [/tien thue/, /thue gtgt/, /^thue$|^vat$/], 1), F('status', 'Trạng thái', [/trang thai|tinh trang/]), F('pl', 'Phân loại', [/^phan loai/]), F('gc', 'Ghi chú', [/^ghi chu/]), F('mtc', 'Mã tra cứu', [/^ma tra cuu/])];
   const ITEM = F('item', 'Mặt hàng / nội dung', [/ten hang|mat hang|hang hoa/, /noi dung|dien giai/]);
   const FIELDS = {
     ban: [...INV, F('mst', 'MST người mua', [/(ma so thue|mst).*mua/, /^(ma so thue|mst)(?!.*ban)/]), F('party', 'Tên người mua', [/^ten.*(mua|khach)/, /nguoi mua|khach hang/], 1), ITEM, ...MONEY],
@@ -49,18 +49,23 @@
   }
   const okMap = (kind, m) => FIELDS[kind].every(f => !f.req || m[f.k] >= 0);
   const score = (kind, m) => FIELDS[kind].reduce((s, f) => s + (m[f.k] >= 0 ? (f.req ? 3 : 1) : 0), 0);
-  const join2 = (a, b) => Array.from({ length: Math.max(a.length, (b || []).length) }, (_, i) => [a[i], (b || [])[i]].filter(x => x != null && x !== '').join(' '));
+  const join2 = (a, b) => Array.from({ length: Math.max(a.length, (b || []).length) }, (_, i) => { const t = (b || [])[i]; return t != null && String(t).trim() ? t : a[i]; }); // tiêu đề 2 dòng: ô dưới trống thì lấy ô trên
+  const sideByName = t => { return /\b(ban ra|ban)\b/.test(t) && !/\bmua\b/.test(t) ? 'ban' : /\bmua\b/.test(t) && !/\bban\b/.test(t) ? 'mua' : ''; };
   /** file tải từ trang hóa đơn điện tử có cả cột người bán lẫn người mua: bên nào là đơn vị mình thì ra loại file */
   function sideOf(rows, hdr, header, own, title) {
     const H = header.map(nk), b = H.findIndex(h => /^(mst|ma so thue).*ban/.test(h)), m = H.findIndex(h => /^(mst|ma so thue).*mua/.test(h)), t = nk(title);
     if (b >= 0 && m >= 0) {
       const A = rows.slice(hdr + 1).filter(r => r && r[b] && r[m]), col = j => A.map(r => String(r[j]).trim()), B = col(b), M = col(m);
-      if (own) { const nb = B.filter(x => x === own).length, nm = M.filter(x => x === own).length; if (nb !== nm) return nb > nm ? 'ban' : 'mua'; }
-      const db = new Set(B).size, dm = new Set(M).size; if (db !== dm) return db < dm ? 'ban' : 'mua';
+      const db = new Set(B).size, dm = new Set(M).size;
+      if (A.length > 1 && (db === 1) !== (dm === 1)) return db === 1 ? 'ban' : 'mua'; // bên chỉ có 1 MST là đơn vị mình
+      const byName = sideByName(t); if (byName) return byName;
+      const nb = B.filter(x => (own || []).includes(x)).length, nm = M.filter(x => (own || []).includes(x)).length;
+      if (db === 1 && dm === 1) return nb !== nm ? (nb > nm ? 'ban?' : 'mua?') : 'ban?'; // không chắc, nhắc người dùng kiểm tra
+      if (nb !== nm) return nb > nm ? 'ban' : 'mua'; if (db !== dm) return db < dm ? 'ban' : 'mua';
     }
-    return /\b(ban ra|ban)\b/.test(t) && !/\bmua\b/.test(t) ? 'ban' : /\bmua\b/.test(t) && !/\bban\b/.test(t) ? 'mua' : '';
+    return sideByName(t);
   }
-  /** tìm loại file + dòng tiêu đề; two = tiêu đề gộp 2 dòng. o: {only, own: MST đơn vị, sheet: tên sheet} */
+  /** tìm loại file + dòng tiêu đề; two = tiêu đề gộp 2 dòng. o: {only, own: các MST của mình, sheet: tên sheet} */
   function detect(rows, o) {
     o = o || {}; let best = null; const top = rows.slice(0, 12).map(r => (r || []).filter(x => typeof x === 'string')).filter(r => r.length && r.length <= 3).flat().join(' ');
     for (let i = 0; i < Math.min(rows.length, 45); i++) for (const two of [false, true]) {
@@ -68,7 +73,7 @@
       for (const kind of o.only ? [o.only] : ['ban', 'mua']) { const map = mapCols(kind, h), ok = okMap(kind, map), sc = score(kind, map) + (ok ? 20 : 0) - (two ? 2 : 0); if (!best || sc > best.s) best = { kind, hdr: i, two, map, ok, s: sc }; }
     }
     if (!best) return { kind: o.only || 'ban', hdr: 0, two: false, map: mapCols(o.only || 'ban', []), ok: false, s: 0 };
-    if (!o.only) { const h = headerOf(rows, best), k = sideOf(rows, best.hdr + (best.two ? 1 : 0), h, o.own, o.sheet || '') || sideOf([], 0, [], '', top); if (k && k !== best.kind) { const map = mapCols(k, h); if (okMap(k, map) || !best.ok) Object.assign(best, { kind: k, map, ok: okMap(k, map) }); } }
+    if (!o.only) { const h = headerOf(rows, best), k0 = sideOf(rows, best.hdr + (best.two ? 1 : 0), h, o.own, o.sheet || '') || sideByName(nk(top)), unsure = /\?$/.test(k0) && !sideByName(nk(top)), k = /\?$/.test(k0) && sideByName(nk(top)) || k0.replace('?', ''); best.unsure = unsure; if (k && k !== best.kind) { const map = mapCols(k, h); if (okMap(k, map) || !best.ok) Object.assign(best, { kind: k, map, ok: okMap(k, map) }); } }
     return best;
   }
   /** MST + tên đơn vị mình trong file (cột có đúng 1 giá trị) */
@@ -84,20 +89,25 @@
     const g = (r, k) => d.map[k] >= 0 ? r[d.map[k]] : null, t = (r, k) => String(g(r, k) == null ? '' : g(r, k)).trim();
     const body = rows.slice(d.hdr + (d.two ? 2 : 1)), out = [];
     const by = {};
+    let sec = '';
     body.forEach(r => {
+      const a0 = nk((r || [])[0]); if (/^\d hang hoa dich vu/.test(a0)) sec = a0; // nhóm trong bảng kê kèm tờ khai
       const date = ymd(g(r || [], 'date')), no = t(r || [], 'no'); if (!date || !no || !/\d/.test(no)) return;
       let rate = g(r, 'rate'); rate = typeof rate === 'number' ? (rate > 0 && rate < 1 ? Math.round(rate * 100) : rate) + '%' : t(r, 'rate');
-      const x = { kh: t(r, 'kh'), no, date, mst: t(r, 'mst').replace(/\s/g, ''), party: t(r, 'party'), item: t(r, 'item'), val: num(g(r, 'val')), rate, vat: num(g(r, 'vat')), status: t(r, 'status'), pl: t(r, 'pl'), gc: t(r, 'gc') };
+      const x = { kh: t(r, 'kh'), no, date, mst: t(r, 'mst').replace(/\s/g, ''), party: t(r, 'party'), item: t(r, 'item'), val: num(g(r, 'val')), rate, vat: num(g(r, 'vat')), status: t(r, 'status'), pl: t(r, 'pl'), gc: t(r, 'gc'), mtc: t(r, 'mtc') };
       if (!x.rate && x.val) { const q = x.vat / x.val * 100, n = [0, 5, 8, 10].find(k => Math.abs(q - k) < .06); x.rate = n == null ? 'nhiều mức' : n + '%'; }
       Object.assign(x, keKhai(kind, x));
+      if (sec && kind === 'ban' && /khong chiu thue/.test(sec)) x.rate = 'KCT';
+      if (sec && kind === 'mua' && /khong du dieu kien/.test(sec)) Object.assign(x, { kt: 'Không', why: 'Không đủ điều kiện khấu trừ' });
+      if (d.ky) x.ky = d.ky; // hóa đơn thuộc kỳ của tờ khai, dù ngày hóa đơn khác tháng
       if (kind === 'ban') { // gộp các dòng cùng số hóa đơn
-        const k = invKey('ban', x); if (by[k]) { by[k].val += x.val; by[k].vat += x.vat; return; } by[k] = x;
+        const k = invKey('ban', x); if (by[k]) { by[k].val += x.val; by[k].vat += x.vat; if (by[k].rate !== x.rate) by[k].rate = 'nhiều mức'; return; } by[k] = x;
       }
       out.push(x);
     });
     return out;
   }
-  const invKey = (kind, x) => (kind === 'ban' ? nk(x.kh) : (x.mst || nk(x.party))) + '|' + stripNo(x.no) + '|' + x.date.slice(0, 4);
+  const invKey = (kind, x) => (kind === 'ban' ? nk(x.kh) || 'mtc ' + nk(x.mtc) : (x.mst || nk(x.party))) + '|' + stripNo(x.no) + '|' + x.date.slice(0, 4);
 /** dòng này có kê khai trong kỳ không. Ưu tiên cột PHÂN LOẠI, không có thì theo trạng thái hóa đơn */
   function keKhai(kind, x) {
     const p = nk(x.pl), t = nk(x.status), no = why => ({ kt: 'Không', why }), yes = why => ({ kt: 'Có', why: why || '' });
@@ -116,20 +126,49 @@
   const ky = x => x.ky || monthOf(x.date); // tháng kê khai, vd "T10/2026"
   /** tháng (1–12) của một kỳ; kỳ quý tính vào tháng cuối quý, kỳ năm vào tháng 12 */
   function kyMonth(q) { const m = String(q).match(/^([TQ])(\d{1,2})\//); return !m ? 12 : m[1] === 'T' ? +m[2] : m[2] * 3; }
-  /** by = 'thang' | 'quy'. Đầu vào chưa khấu trừ hết được chuyển sang kỳ sau. */
+  /** hóa đơn bán trùng giữa 2 nguồn, khi một bên không có ký hiệu (bảng kê MISA) */
+  const weakKey = x => stripNo(x.no) + '|' + x.date + '|' + Math.round(x.val);
+  /** đọc tờ khai 01/GTGT: {q: 'T2/2026', c: {22: …, 43: …}} hoặc null */
+  function parseTk(rows) {
+    const c = {}; let q = '';
+    rows.slice(0, 80).forEach(r => (r || []).forEach((v, i) => {
+      if (typeof v !== 'string') return; const m = v.trim().match(/^\[(\d{2}[a-z]?)\]$/); if (m) { const n = r.slice(i + 1).find(x => x != null && x !== ''); if (n != null && !/^\[/.test(String(n))) c[m[1]] = num(n); }
+      const k = nk(v).match(/ky tinh thue.*?(thang|quy) (\d{1,2}) (?:nam )?(\d{4})/); if (k) q = (k[1] === 'thang' ? 'T' : 'Q') + +k[2] + '/' + k[3];
+    }));
+    return q && ['22', '25', '35', '43'].every(k => k in c) ? { q, c } : null;
+  }
+  /** kỳ liền sau: T12/2026 → T1/2027 */
+  function nextKy(q) { const m = String(q).match(/^([TQ])(\d+)\/(\d+)$/); if (!m) return ''; const last = m[1] === 'T' ? 12 : 4; return +m[2] < last ? `${m[1]}${+m[2] + 1}/${m[3]}` : `${m[1]}1/${+m[3] + 1}`; }
+  /** by = 'thang' | 'quy'. Kỳ có tờ khai lấy số trên tờ khai, kỳ khác tính từ hóa đơn.
+   *  Đầu vào chưa khấu trừ hết chuyển sang kỳ sau. gap = các kỳ thiếu dữ liệu đứng trước, mo = chưa biết số khấu trừ đầu kỳ. */
   function vat(st, year, by) {
-    const n = by === 'thang' ? 12 : 4, at = q => kyYear(q) !== year ? 0 : by === 'thang' ? kyMonth(q) : Math.ceil(kyMonth(q) / 3), out = [];
-    let carry = +(st.cfg.openVat || {})[year] || 0;
+    const mode = st.cfg.mode === 'thang' ? 'thang' : 'quy';
+    if (by === 'quy' && mode === 'thang') { // khai theo tháng: quý = cộng 3 tháng
+      const M = vat(st, year, 'thang');
+      return [0, 1, 2, 3].map(i => { const A = M.slice(i * 3, i * 3 + 3), o = { q: `Q${i + 1}/${year}`, dau: A[0].dau, chuyen: A[2].chuyen, src: 'Cộng 3 tháng', gap: [...new Set(A.flatMap(x => x.gap))], mo: A.some(x => x.mo) }; ['ds', 'ra', 'vao', 'phai', 'nop', 'con'].forEach(k => o[k] = sum(A, x => x[k])); return o; });
+    }
+    const n = by === 'thang' ? 12 : 4, at = q => kyYear(q) !== year ? 0 : by === 'thang' ? kyMonth(q) : Math.ceil(kyMonth(q) / 3), out = [], P = by === 'thang' ? 'T' : 'Q', tks = st.tk || [], memo = {};
+    const atm = q => memo[q] === undefined ? (memo[q] = at(q)) : memo[q], Z = Array.from({ length: n + 1 }, () => ({ ds: 0, ra: 0, vao: 0, nop: 0, n: 0 }));
+    st.ban.forEach(x => { const z = Z[atm(ky(x))]; z.n++; if (x.kt !== 'Không') { z.ds += +x.val || 0; z.ra += +x.vat || 0; } });
+    st.mua.forEach(x => { const z = Z[atm(ky(x))]; z.n++; if (x.kt !== 'Không') z.vao += +x.vat || 0; });
+    st.thue.forEach(x => { if (x.loai === 'GTGT') Z[atm(x.q)].nop += +x.amt || 0; });
+    const prev = tks.find(t => t.q === P + n + '/' + (year - 1)), open = +(st.cfg.openVat || {})[year] || 0;
+    let carry = prev ? prev.c['43'] : open, known = !!prev || open > 0, miss = [];
     for (let i = 1; i <= n; i++) {
-      const B = st.ban.filter(x => at(ky(x)) === i), M = st.mua.filter(x => at(ky(x)) === i), co = x => x.kt !== 'Không', ra = sum(B.filter(co), x => x.vat), vao = sum(M, x => co(x) ? x.vat : 0);
-      const net = Math.round(ra - vao - carry), dau = carry, phai = Math.max(0, net); carry = Math.max(0, -net);
-      const nop = sum(st.thue.filter(x => x.loai === 'GTGT' && at(x.q) === i), x => x.amt);
-      out.push({ q: (by === 'thang' ? 'T' : 'Q') + i + '/' + year, ds: sum(B.filter(co), x => x.val), ra, vao, dau, phai, chuyen: carry, nop, con: phai - nop });
+      const q = P + i + '/' + year, t = tks.find(k => k.q === q), z = Z[i], set = (st.cfg.dau || {})[q]; let r;
+      if (t) { r = { ds: t.c['34'] || 0, ra: t.c['35'], vao: t.c['25'], dau: t.c['22'], phai: t.c['40'] || 0, chuyen: t.c['43'], src: 'Tờ khai', gap: [], mo: false }; known = true; miss = []; }
+      else {
+        if (set != null) { carry = set; known = true; miss = []; }
+        const net = Math.round(z.ra - z.vao - carry), has = z.n > 0;
+        r = { ds: z.ds, ra: z.ra, vao: z.vao, dau: carry, phai: Math.max(0, net), chuyen: Math.max(0, -net), src: has ? 'Hóa đơn' : '', gap: has && known ? miss : [], mo: has && !known && i > 1 };
+        if (has) { miss = []; known = true; } else miss = [...miss, q];
+      }
+      carry = r.chuyen; out.push(Object.assign({ q }, r, { nop: z.nop, con: r.phai - z.nop }));
     }
     return out;
   }
-  const empty = () => ({ v: 1, app: 'thue', cfg: { name: 'Đơn vị mới', mst: '', mode: 'thang', openVat: {} }, ban: [], mua: [], thue: [], log: [], lastBackup: '' });
+  const empty = () => ({ v: 1, app: 'thue', cfg: { name: 'Đơn vị mới', mst: '', mode: 'thang', openVat: {}, dau: {} }, ban: [], mua: [], thue: [], tk: [], files: [], log: [], lastBackup: '' });
 
-  const API = { nk, num, ymd, serial, monthOf, kyYear, kyMonth, FIELDS, KIND, mapCols, okMap, detect, headerOf, ownOf, parse, invKey, keKhai, sum, ky, vat, empty };
+  const API = { nk, num, ymd, serial, monthOf, kyYear, kyMonth, FIELDS, KIND, mapCols, okMap, detect, headerOf, ownOf, parse, invKey, keKhai, sum, ky, vat, weakKey, parseTk, nextKy, empty };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.Logic = API;
 })(typeof window !== 'undefined' ? window : globalThis);
