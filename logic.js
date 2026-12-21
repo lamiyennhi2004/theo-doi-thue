@@ -168,8 +168,9 @@
     }
     const n = by === 'thang' ? 12 : 4, at = q => kyYear(q) !== year ? 0 : by === 'thang' ? kyMonth(q) : Math.ceil(kyMonth(q) / 3), out = [], P = by === 'thang' ? 'T' : 'Q', tks = st.tk || [], memo = {};
     const atm = q => memo[q] === undefined ? (memo[q] = at(q)) : memo[q], Z = Array.from({ length: n + 1 }, () => ({ ds: 0, ra: 0, vao: 0, nop: 0, n: 0 }));
-    st.ban.forEach(x => { const z = Z[atm(ky(x))]; z.n++; if (x.kt !== 'Không') { z.ds += +x.val || 0; z.ra += +x.vat || 0; } });
-    st.mua.forEach(x => { const z = Z[atm(ky(x))]; z.n++; if (x.kt !== 'Không') z.vao += +x.vat || 0; });
+    // "Trả lại": hóa đơn do bên kia xuất khi trả hàng, được trừ vào bên đối diện (trả hàng bán → giảm đầu ra, trả hàng mua → giảm đầu vào)
+    st.ban.forEach(x => { const z = Z[atm(ky(x))]; z.n++; if (x.kt === 'Trả lại') z.vao -= +x.vat || 0; else if (x.kt !== 'Không') { z.ds += +x.val || 0; z.ra += +x.vat || 0; } });
+    st.mua.forEach(x => { const z = Z[atm(ky(x))]; z.n++; if (x.kt === 'Trả lại') { z.ds -= +x.val || 0; z.ra -= +x.vat || 0; } else if (x.kt !== 'Không') z.vao += +x.vat || 0; });
     st.thue.forEach(x => { if (x.loai === 'GTGT') Z[atm(x.q)].nop += +x.amt || 0; });
     const prev = tks.find(t => t.q === P + n + '/' + (year - 1)), open = +(st.cfg.openVat || {})[year] || 0;
     let carry = prev ? prev.c['43'] : open, known = !!prev || open > 0, miss = [];

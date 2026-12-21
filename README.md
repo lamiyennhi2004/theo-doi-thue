@@ -37,7 +37,7 @@ Vào **Nhập file**, kéo xuống **File đã nhập**, bấm **Xóa** ở file
 
 - Có cột **PHÂN LOẠI**: không kê khai các dòng `BỎ`, `KKKNT`, `Lãi NH`, `Thay thế tháng …`, `Đc kỳ trước …`, và `Trả lại hàng bán` ở sheet mua. Dòng có chữ `KK` và dòng để trống thì kê khai.
 - Không có cột PHÂN LOẠI: bỏ hóa đơn đã bị thay thế hoặc hủy. Hóa đơn thay thế, điều chỉnh vẫn kê khai nhưng được nhắc kiểm tra kỳ.
-- Đổi từng dòng ở cột **Kê khai** trong bảng.
+- Đổi từng dòng ở cột **Kê khai** trong bảng. Chọn **Trả lại** cho hóa đơn trả hàng do bên kia xuất: hóa đơn mua vào loại này được trừ vào VAT bán ra, hóa đơn bán ra loại này được trừ vào VAT mua vào.
 
 ## Cách tính
 
