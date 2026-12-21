@@ -76,6 +76,13 @@
     if (!o.only) { const h = headerOf(rows, best), k0 = sideOf(rows, best.hdr + (best.two ? 1 : 0), h, o.own, o.sheet || '') || sideByName(nk(top)), unsure = /\?$/.test(k0) && !sideByName(nk(top)), k = /\?$/.test(k0) && sideByName(nk(top)) || k0.replace('?', ''); best.unsure = unsure; if (k && k !== best.kind) { const map = mapCols(k, h); if (okMap(k, map) || !best.ok) Object.assign(best, { kind: k, map, ok: okMap(k, map) }); } }
     return best;
   }
+  /** file MISA của chi nhánh không ghi MST của mình: đoán theo đầu tên file (NVCN1 - BÁN RA…) và dòng "Chi nhánh: …" */
+  function guessCo(file, rows) {
+    const base = String(file).replace(/\.[^.]+$/, '').replace(/_/g, ' '), m = base.match(/^\s*([A-Za-z0-9.&]{2,15})\s*-+\s*/), code = m && nk(base.slice(m[0].length)).match(/^(ban|mua|bang ke|hoa don)/) ? m[1].toUpperCase() : '';
+    let name = ''; rows.slice(0, 6).forEach(r => (r || []).forEach(v => { const t = typeof v === 'string' && v.match(/^\s*chi nh[aá]nh\s*:\s*(.+?)\s*(?:,\s*(?:qu[yý]|th[aá]ng|n[aă]m|t[uừ] ng[aà]y)(?:\s.*)?)?$/i); if (t && !name) name = t[1].trim(); }));
+    const quy = rows.slice(0, 6).some(r => (r || []).some(v => typeof v === 'string' && /(^|, )qu[yý] \d n[aă]m \d{4}$/i.test(v.trim())));
+    return code || name ? { code, name: code && name ? code + ' - ' + name : name || code, quy } : null;
+  }
   /** MST + tên đơn vị mình trong file (cột có đúng 1 giá trị) */
   function ownOf(rows, d) {
     const H = headerOf(rows, d).map(nk), w = d.kind === 'ban' ? 'ban' : 'mua', m = H.findIndex(h => /^(mst|ma so thue)/.test(h) && h.split(' ').includes(w)), t = H.findIndex(h => /^ten/.test(h) && h.split(' ').includes(w));
@@ -179,8 +186,8 @@
     }
     return out;
   }
-  const empty = () => ({ v: 1, app: 'thue', cfg: { name: 'Đơn vị mới', mst: '', mode: 'thang', openVat: {}, dau: {} }, ban: [], mua: [], thue: [], tk: [], files: [], log: [], lastBackup: '' });
+  const empty = () => ({ v: 1, app: 'thue', cfg: { name: 'Đơn vị mới', mst: '', code: '', mode: 'thang', openVat: {}, dau: {} }, ban: [], mua: [], thue: [], tk: [], files: [], log: [], lastBackup: '' });
 
-  const API = { nk, num, ymd, serial, monthOf, kyYear, kyMonth, FIELDS, KIND, mapCols, okMap, detect, headerOf, ownOf, parse, invKey, keKhai, sum, ky, vat, dupCheck, parseTk, nextKy, empty };
+  const API = { nk, num, ymd, serial, monthOf, kyYear, kyMonth, FIELDS, KIND, mapCols, okMap, detect, headerOf, ownOf, guessCo, parse, invKey, keKhai, sum, ky, vat, dupCheck, parseTk, nextKy, empty };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.Logic = API;
 })(typeof window !== 'undefined' ? window : globalThis);
