@@ -620,7 +620,7 @@ async function dlgImport(parsed, opt) {
 /* ---------- khởi động ---------- */
 function startApp() {
   $('#logo').innerHTML = LOGO_H;
-  $('#bConn').onclick = connect; $('#yearSel').onchange = async e => { ST.year = +e.target.value; ST.q = null; await Promise.all(ST.comps.map(c => loadBook(c, ST.year).catch(() => { }))); render(); };
+  $('#bConn').onclick = connect; $('#bOff').onclick = dlgOff; $('#yearSel').onchange = async e => { ST.year = +e.target.value; ST.q = null; await Promise.all(ST.comps.map(c => loadBook(c, ST.year).catch(() => { }))); render(); };
   $('#bHome').onclick = () => { ST.cur = null; ST.page = 'home'; render(); };
   window.addEventListener('beforeunload', e => { if (ST.dirty) { saveNow(); e.preventDefault(); e.returnValue = ''; } });
   render();
@@ -629,6 +629,20 @@ function startApp() {
   else hget('root').then(async h => { if (h && h.queryPermission && (await h.queryPermission({ mode: 'readwrite' })) === 'granted') { ST.opfs = false; useRoot(h); } });
 }
 
+function dlgOff() {
+  const nm = ST.opfs ? 'Bộ nhớ trình duyệt' : ST.root.name;
+  const m = modal(`<h2>Ngắt kết nối "${esc(nm)}"?</h2><p>Web sẽ quay về màn hình Bắt đầu để bạn chọn thư mục khác.</p>
+   <p class="sub">${ST.opfs ? 'Dữ liệu vẫn nằm trong trình duyệt, bấm "Dùng ngay trên trình duyệt" là mở lại được.' : 'Thư mục và các file Excel trên máy <b>không bị xóa</b>, muốn dùng lại thì kết nối lại thư mục đó.'}</p>
+   <div class="row r"><button class="btn sec" id="oX">Hủy</button><button class="btn" id="oOK">Ngắt kết nối</button></div>`);
+  $('#oX').onclick = () => m.hidden = true;
+  $('#oOK').onclick = async () => {
+    if (ST.dirty) await saveNow();
+    try { localStorage.removeItem('stx-mode'); } catch (e) { }
+    if (!ST.opfs) { try { const d = await idb(); await new Promise(r => { const t = d.transaction('h', 'readwrite'); t.objectStore('h').delete('root'); t.oncomplete = r; t.onerror = r; }); } catch (e) { } }
+    Object.assign(ST, { root: null, comps: [], allComps: [], cur: null, page: 'home', opfs: false }); DM.list = [];
+    m.hidden = true; render(); toast('Đã ngắt kết nối "' + nm + '"');
+  };
+}
 /* ---------- khóa mật khẩu số ---------- */
 const LOCK_H = '1yybf921833h9u1';
 function lockHash(p) { const f = t => { let h = 0x811c9dc5; for (const c of t) { h ^= c.charCodeAt(0); h = Math.imul(h, 0x01000193) >>> 0; } return h >>> 0; }; let x = 'vala#' + p; for (let i = 0; i < 5000; i++) x = f(x + ':' + i).toString(36) + x.slice(0, 8); return x; }
