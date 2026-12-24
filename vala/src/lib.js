@@ -196,6 +196,16 @@ const PARSE = (() => {
   function parseSheet(rows, hint, mst) {
     let soft = ''; if (/\?$/.test(hint || '')) { soft = hint.slice(0, -1); hint = ''; } // gợi ý mềm theo tên thư mục
     const NR = (rows.slice(0, 40).map(r => (r || []).map(N).join(' '))).join(' | ');
+    // chứng từ "Giảm giá hàng mua" (AMIS): danh sách hóa đơn chiết khấu thương mại bên mua
+    if (/GIAM GIA HANG MUA|CHIET KHAU THUONG MAI CUA/.test(NR)) {
+      const hg = rows.slice(0, 20).findIndex(r => (r || []).map(N).some(x => /^SO HOA DON/.test(x)));
+      if (hg >= 0) {
+        const H = (rows[hg] || []).map(N), f = finder(H), c = { no: f(['SO HOA DON']), d: f(['NGAY HOA DON', 'NGAY HACH TOAN', x => /^NGAY/.test(x)]), name: f(['NHA CUNG CAP', 'TEN NHA CUNG CAP', 'DOI TUONG']), amt: f(['TONG TIEN THANH TOAN', 'SO TIEN', 'THANH TIEN']), ct: f(['SO CHUNG TU']) };
+        const items = [];
+        for (let i = hg + 1; i < rows.length; i++) { const r = rows[i] || [], no = U.stripNo(r[c.no]); if (!no || !/\d/.test(no)) continue; items.push({ no, date: U.toDate(r[c.d]), name: String(r[c.name] || '').trim(), amt: Math.abs(U.num(r[c.amt])), ct: c.ct >= 0 ? String(r[c.ct] || '').trim() : '' }); }
+        return { kind: 'ckm', items };
+      }
+    }
     // thuế đã nộp
     const hn = rows.slice(0, 20).findIndex(r => (r || []).map(N).some(x => /NGAY NOP/.test(x)) && (r || []).map(N).some(x => /SO TIEN/.test(x)));
     if (hn >= 0 && hint !== 'ban' && hint !== 'mua') {
@@ -260,6 +270,7 @@ const PARSE = (() => {
         status: c.status >= 0 ? String(r[c.status] || '').trim() : '', ky: kyRaw != null ? String(kyRaw).trim() : '',
         skip: c.skip >= 0 && /^X$|^CO$|^1$|^TRUE$/.test(N(r[c.skip])), note: c.note >= 0 ? String(r[c.note] || '').trim() : '', src: c.src >= 0 ? String(r[c.src] || '').trim() : '', ck: c.ck >= 0 ? U.num(r[c.ck]) : 0 });
     }
+    lines.forEach(l => { if (l.ck > 0 && l.val > 0 && Math.abs(l.ck - l.val) <= 1) { l.val = -l.val; l.vat = -Math.abs(l.vat); l.ckInv = true; if (!l.note) l.note = 'HĐ chiết khấu thương mại – web tự ghi số âm'; } });
     if (kind === 'ban') { // gộp theo hóa đơn
       const G = new Map();
       lines.forEach(l => { const k = l.kh + '|' + l.no; const g = G.get(k); if (!g) G.set(k, Object.assign({}, l, { lines: 1 })); else { g.val += l.val; g.vat += l.vat; g.lines++; if (!g.status && l.status) g.status = l.status; } });
@@ -275,7 +286,7 @@ const PARSE = (() => {
     for (const s of sheets) {
       const nm = N(s.name);
       const h = hint || (/BAN RA/.test(nm) ? 'ban' : /MUA VAO/.test(nm) ? 'mua' : '');
-      if (/NHAT KY|BANG TONG|THONG TIN|^_/.test(nm)) continue;
+      if (/NHAT KY|BANG TONG|THONG TIN|CHI TIET HANG|^_/.test(nm)) continue;
       const p = parseSheet(s.rows, /DA NOP/.test(nm) ? '' : h, mst); if (p && p.kind && p.items.length) res.push(Object.assign(p, { sheet: s.name }));
     }
     return res;
@@ -392,7 +403,7 @@ const BOOK = (() => {
   function merge(b, kind, items) {
     if (kind === 'nop') { const have = new Set(b.nop.map(x => (x.date ? x.date.getTime() : '') + '|' + x.amt + '|' + x.ky)); let n = 0; items.forEach(x => { x.ky = U.kyNorm(x.ky, b.info.ky) || x.ky; const k = (x.date ? x.date.getTime() : '') + '|' + x.amt + '|' + x.ky; if (!have.has(k)) { have.add(k); b.nop.push(x); n++; } }); return { them: n, trung: items.length - n }; }
     const key = kind === 'ban' ? keyBan : keyMua, list = b[kind], have = new Set(list.map(key)); let n = 0, du = 0; const added = new Set();
-    const byK = new Map(list.map(z => [key(z), z])); items.forEach(x => { const k = key(x); if (have.has(k) && !added.has(k)) { du++; const o = byK.get(k); if (o && !o.ck && x.ck) { o.ck = x.ck; n += 0; b._ckUpd = (b._ckUpd || 0) + 1; } return; } if (kind === 'mua') { x.ky = U.kyNorm(x.ky, b.info.ky); if (x.ky === U.kyOfDate(x.date, b.info.ky)) x.ky = ''; } list.push(x); added.add(k); have.add(k); n++; });
+    const byK = new Map(list.map(z => [key(z), z])); items.forEach(x => { const k = key(x); if (have.has(k) && !added.has(k)) { du++; const o = byK.get(k); if (o && !o.ck && x.ck) { o.ck = x.ck; b._ckUpd = (b._ckUpd || 0) + 1; } if (o && x.ckInv && o.val > 0) { o.val = x.val; o.vat = x.vat; o.note = o.note || x.note; b._ckUpd = (b._ckUpd || 0) + 1; } return; } if (kind === 'mua') { x.ky = U.kyNorm(x.ky, b.info.ky); if (x.ky === U.kyOfDate(x.date, b.info.ky)) x.ky = ''; } list.push(x); added.add(k); have.add(k); n++; });
     return { them: n, trung: du };
   }
   /** năm của 1 dòng */

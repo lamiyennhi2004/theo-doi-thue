@@ -192,6 +192,16 @@ async function preview(c, parsed, replace) {
   const mode = c.info.ky, rows = [], seenG = {}, cleared = {};
   for (const p of parsed) {
     if (p.err) { rows.push(p); continue; }
+    if (p.kind === 'ckm') { // đối chiếu danh sách hóa đơn chiết khấu với sổ mua vào
+      const fix = [], ok = [], miss = [];
+      for (const x of p.items) {
+        const y = x.date ? x.date.getFullYear() : ST.year, b = await loadBook(c, y), nx = U.norm(x.name);
+        const cand = b.mua.filter(z => U.stripNo(z.no) === x.no), z = cand.find(z => nx && U.norm(z.name).slice(0, 25) === nx.slice(0, 25)) || cand.find(z => Math.abs(Math.abs(z.val + z.vat) - x.amt) <= 2) || cand[0];
+        if (!z) miss.push(x); else if (z.val > 0) fix.push({ z, x, y }); else ok.push(x);
+      }
+      rows.push({ file: p.file, sheet: p.sheet, kind: 'ckm', year: p.items[0] && p.items[0].date ? p.items[0].date.getFullYear() : ST.year, items: p.items, ckm: { fix, ok, miss }, moi: fix.length, trung: ok.length, huy: 0, vat: -fix.reduce((s, f) => s + 2 * f.z.vat, 0) });
+      continue;
+    }
     const byY = {}; p.items.forEach(x => { const y = BOOK.yearOf(p.kind, x, mode) || ST.year; (byY[y] = byY[y] || []).push(x); });
     for (const y of Object.keys(byY)) {
       const b = await loadBook(c, +y), list = byY[y], g = y + p.kind;
@@ -209,10 +219,13 @@ async function preview(c, parsed, replace) {
 async function commit(c, rows, replace) {
   const touched = new Set(), done = new Set(); let them = 0;
   for (const r of rows) {
-    if (r.err) continue; const b = await loadBook(c, r.year), g = r.year + r.kind;
+    if (r.err) continue;
+    if (r.kind === 'ckm') { r.ckm.fix.forEach(({ z, y }) => { z.val = -Math.abs(z.val); z.vat = -Math.abs(z.vat); z.note = z.note || 'HĐ chiết khấu thương mại (theo chứng từ giảm giá hàng mua)'; touched.add(y); them++; }); continue; }
+    const b = await loadBook(c, r.year), g = r.year + r.kind;
     if (replace && !done.has(g)) { if (r.kind === 'nop') b.nop = []; else b[r.kind] = []; done.add(g); touched.add(r.year); }
-    if (!r.moi) continue;
-    them += BOOK.merge(b, r.kind, r.items.filter(x => !x._dup).map(x => { delete x._dup; return x; })).them; touched.add(r.year);
+    const fixCk = r.items.some(x => x._dup && x.ckInv);
+    if (!r.moi && !fixCk) continue;
+    b._ckUpd = 0; them += BOOK.merge(b, r.kind, r.items.filter(x => !x._dup || x.ckInv).map(x => { delete x._dup; return x; })).them; touched.add(r.year);
   }
   for (const y of touched) await saveBook(c, c.books[y]);
   return { them, years: [...touched] };
@@ -305,7 +318,7 @@ function dlgSheet(c, b) {
   };
 }
 /* ===================== GIAO DIỆN ===================== */
-const KIND = { ban: 'Bán ra', mua: 'Mua vào', nop: 'Thuế đã nộp' };
+const KIND = { ban: 'Bán ra', mua: 'Mua vào', nop: 'Thuế đã nộp', ckm: 'HĐ chiết khấu (giảm giá hàng mua)' };
 const curQ = () => 'Q' + (Math.floor(new Date().getMonth() / 3) + 1) + '/' + ST.year;
 function sumQ(b, q) { // gộp số theo quý cho cả công ty kê khai tháng
   const C = BOOK.calc(b), ms = U.kyMonths(q), M = C.months.filter(x => ms.includes(x.m));
@@ -411,7 +424,7 @@ async function renderCompany() {
   const c = ST.cur; let b;
   try { b = await loadBook(c, ST.year); } catch (e) { $('#main').innerHTML = `<div class="card err">Không đọc được sổ: ${esc(e.message)}</div>`; return; }
   $('#main').innerHTML = `<div class="ph"><div><h1>${esc(b.info.ten || c.folder)}</h1><p class="sub">MST ${esc(b.info.mst || '—')} · kê khai theo ${b.info.ky === 'M' ? 'tháng' : 'quý'} · 📁 ${esc(c.folder)}/${BOOK.fileName(ST.year)}${b._new ? ' <span class="chip y">chưa có sổ năm này – sẽ tạo khi nhập</span>' : ''}</p></div>
-   <div class="act"><span class="save" id="saveSt"></span><button class="btn sec ic2" id="cDl" title="Tải sổ Excel về máy">⬇ Sổ Excel</button><button class="btn sec" id="cSheet">${b.info.sheet ? '🔗 Cập nhật từ Sheet' : '🔗 Kết nối Google Sheet'}</button><button class="btn sec" id="cScan" title="Đọc mọi file .xlsx trong BAN RA, MUA VAO và các thư mục tháng bên trong">📂 Quét BAN RA / MUA VAO</button>
+   <div class="act"><span class="save" id="saveSt"></span><a class="btn sec" href="https://lamiyennhi2004.github.io/theo-doi-thue/vala/keo-hoa-don.html" target="_blank" rel="noopener" title="Cài nút lấy hóa đơn từ hoadondientu.gdt.gov.vn">⚡ Kéo từ cổng thuế</a><button class="btn sec ic2" id="cDl" title="Tải sổ Excel về máy">⬇ Sổ Excel</button><button class="btn sec" id="cSheet">${b.info.sheet ? '🔗 Cập nhật từ Sheet' : '🔗 Kết nối Google Sheet'}</button><button class="btn sec" id="cScan" title="Đọc mọi file .xlsx trong BAN RA, MUA VAO và các thư mục tháng bên trong">📂 Quét BAN RA / MUA VAO</button>
    <span class="split"><label class="btn"><input type="file" id="cFile" accept=".xlsx" multiple hidden>⬆ Nhập file</label><label class="btn" title="Chọn cả thư mục (có thư mục tháng bên trong)"><input type="file" id="cDir" webkitdirectory multiple hidden>📁 Nhập thư mục</label></span></div></div>
    <div class="drop" id="drop">Thả file hoặc thư mục hóa đơn vào đây</div>
    <div class="tabs">${TABS.map(([k, l]) => `<button data-t="${k}" class="${ST.tab === k ? 'on' : ''}">${l}${k === 'ban' ? ` <i>${b.ban.length}</i>` : k === 'mua' ? ` <i>${b.mua.length}</i>` : ''}</button>`).join('')}</div><div id="pane"></div>`;
@@ -607,7 +620,7 @@ async function dlgImport(parsed, opt) {
     const m = modal(`<h2>Nhập hóa đơn vào sổ ${esc(c.info.ten || c.folder)}</h2>
      <p class="sub" style="margin:-6px 0 10px">${nf} file/nguồn · ${tot('moi')} dòng mới · ${tot('trung')} dòng đã có${nErr ? ` · <span class="err">${nErr} file không đọc được</span>` : ''}</p>
      <div class="tw" style="max-height:52vh"><table class="tb"><tr><th class="l">File</th><th>Loại</th><th>Năm</th><th>Mới</th><th>Đã có (bỏ qua)</th><th>Hủy/thay thế</th><th>VAT / số tiền mới</th></tr>
-     ${rows.map(r => r.err ? `<tr><td class="l">${esc(r.file)}</td><td colspan="6" class="l err">${esc(r.err)}</td></tr>` : `<tr><td class="l">${esc(r.file)}${r.sheet ? ' <span class="mut">› ' + esc(r.sheet) + '</span>' : ''}</td><td><span class="chip ${r.kind}">${KIND[r.kind]}</span></td><td>${r.year}${r.year !== ST.year ? ' <span class="chip y">khác năm</span>' : ''}</td><td><b>${r.moi}</b></td><td>${r.trung}</td><td>${r.huy || ''}</td><td>${vnd(r.vat)}</td></tr>`).join('')}
+     ${rows.map(r => r.err ? `<tr><td class="l">${esc(r.file)}</td><td colspan="6" class="l err">${esc(r.err)}</td></tr>` : `<tr><td class="l">${esc(r.file)}${r.sheet ? ' <span class="mut">› ' + esc(r.sheet) + '</span>' : ''}</td><td><span class="chip ${r.kind}">${KIND[r.kind]}</span></td><td>${r.year}${r.year !== ST.year ? ' <span class="chip y">khác năm</span>' : ''}</td><td><b>${r.moi}</b></td><td>${r.trung}</td><td>${r.huy || ''}</td><td>${vnd(r.vat)}</td></tr>${r.kind === 'ckm' ? `<tr><td colspan="7" class="l ckinfo">${r.ckm.fix.length ? `<b>Sẽ đổi sang số âm ${r.ckm.fix.length} HĐ</b> (sổ đang ghi số dương): ${r.ckm.fix.map(f => esc(f.z.no) + ' – ' + esc(f.z.name.slice(0, 40)) + ' (VAT ' + vnd(f.z.vat) + ' → ' + vnd(-f.z.vat) + ')').join('; ')}<br>` : ''}${r.ckm.ok.length ? `Đã đúng số âm: ${r.ckm.ok.length} HĐ (${r.ckm.ok.map(x => esc(x.no)).join(', ')}).<br>` : ''}${r.ckm.miss.length ? `<span class="err">Chưa có trong sổ mua vào: ${r.ckm.miss.map(x => esc(x.no) + ' – ' + esc(x.name.slice(0, 40))).join('; ')}</span>` : ''}</td></tr>` : (r.items || []).some(x => x.ckInv) ? `<tr><td colspan="7" class="l ckinfo">${r.items.filter(x => x.ckInv).length} HĐ chiết khấu thương mại đang ghi số dương trên cổng thuế – web tự ghi số âm: ${r.items.filter(x => x.ckInv).map(x => esc(x.no)).join(', ')}</td></tr>` : ''}`).join('')}
      ${rows.length > 1 ? `<tr class="sum"><td class="l">CỘNG</td><td></td><td></td><td>${tot('moi')}</td><td>${tot('trung')}</td><td>${tot('huy') || ''}</td><td></td></tr>` : ''}</table></div>
      ${opt.sheet ? `<label class="ck"><input type="checkbox" id="iRep" ${replace ? 'checked' : ''}> Lấy Sheet làm gốc – thay dữ liệu cũ trong sổ bằng dữ liệu Sheet${replace && cl ? ` <span class="err">(sẽ thay ${cl})</span>` : ''}</label>` : ''}
      ${opt.upload ? `<label class="ck"><input type="checkbox" id="iKeep" ${keep ? 'checked' : ''}> Lưu file gốc vào thư mục công ty (BAN RA / MUA VAO › thư mục tháng) để sau này xem lại</label>` : ''}
