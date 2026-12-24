@@ -42,7 +42,7 @@ async function scanAll() { await scan(); await DM.load(); DM.sync(); }
 async function loadBook(c, y, force) {
   if (c.books[y] && !force) return c.books[y];
   const fh = c.years[y];
-  if (fh) { const f = await fh.getFile(); const b = await BOOK.load(fh, y); b._mod = f.lastModified; c.books[y] = b; }
+  if (fh) { const f = await fh.getFile(); const b = await BOOK.load(fh, y); b._mod = f.lastModified; const mv = new Set(b.ban.filter(z => /^MUA:/.test(z.src || '')).map(z => z.src)); b.mua.forEach(x => { if (mv.has('MUA:' + x.no + '|' + x.mst)) x.moved = true; }); c.books[y] = b; }
   else { // chưa có sổ năm này: lấy thông tin từ năm gần nhất
     const ys = Object.keys(c.years).map(Number).sort((a, b) => b - a), near = ys.find(x => x < y) || ys[0];
     let info = { ten: c.folder }, dau = 0;
@@ -227,7 +227,7 @@ async function commit(c, rows, replace) {
     if (!r.moi && !fixCk) continue;
     b._ckUpd = 0; them += BOOK.merge(b, r.kind, r.items.filter(x => !x._dup || x.ckInv).map(x => { delete x._dup; return x; })).them; touched.add(r.year);
   }
-  for (const y of touched) await saveBook(c, c.books[y]);
+  for (const y of touched) { const b = c.books[y]; if (b.info.traHang && b.info.traHang.length) applyTraHang(b); await saveBook(c, b); }
   return { them, years: [...touched] };
 }
 /** lưu bản gốc file up lên vào thư mục công ty: BAN RA|MUA VAO / T<mm>-<yyyy> / tên file */
@@ -458,7 +458,11 @@ function paneTQ(c, b) {
   if (s.daNop) { T.push(tile('Đã nộp', s.daNop, '', 'ok')); T.push(tile('Còn phải nộp', s.con, s.con > 0 ? 'chưa nộp' : 'đã nộp đủ', s.con > 0 ? 'hl' : 'ok')); }
   const Cc = QCOLS.filter(([k]) => qOn(k)), val = (r, k) => k === 'cl' ? (r.ra || 0) - (r.vao || 0) : r[k];
   const sumRow = { banSo: s.banSo, banDs: s.banDs, ra: s.M.reduce((t, x) => t + x.ra, 0), muaSo: s.muaSo, muaGt: s.muaGt, vao: s.M.reduce((t, x) => t + x.vao, 0) };
-  $('#pane').innerHTML = `<div class="card qcard" id="qCard"><h2>Tổng quan theo quý <select id="qSel">${qOptions(q)}</select><span class="sp"></span><button class="btn sec" id="qCopy">📋 Sao chép số liệu để gửi</button><button class="btn sec" id="qPrint">🖨 In</button></h2>
+  const WS = warnSummary(b).filter(g => WTYPE[g.code].lv > 0), DT = doiTac(b);
+  const warnCard = WS.length || DT.length ? `<div class="card wcard"><h2>⚠ Cảnh báo trước khi kê khai <span class="chip ${WS.some(g => g.open && WTYPE[g.code].lv >= 3) ? 'r' : 'y'}">${WS.reduce((s, g) => s + g.open, 0)} chưa xử lý</span></h2>
+    <div class="wgrid">${WS.map(g => `<button class="wbox w${WTYPE[g.code].lv}${g.open ? '' : ' done'}" data-k="${g.kind}" data-w="${g.code}"><b>${WTYPE[g.code].t}</b><span>${g.kind === 'mua' ? 'Mua vào' : 'Bán ra'} · ${g.n} HĐ · VAT ${vnd(g.vat)}</span><small>${g.open ? g.open + ' chưa xử lý' : '✓ đã xử lý'}</small></button>`).join('')}</div>
+    ${DT.length ? `<p class="sub" style="margin-top:10px">Đối tác vừa mua vừa bán với công ty (nếu HĐ của họ là <b>trả lại hàng</b> thì vào Mua vào › bấm cảnh báo › “Luôn đem qua bán ra”): ${DT.slice(0, 8).map(g => `<b>${esc(g.name.slice(0, 36))}</b> (${g.n} HĐ)`).join(', ')}${DT.length > 8 ? '…' : ''}</p>` : ''}</div>` : '';
+  $('#pane').innerHTML = warnCard + `<div class="card qcard" id="qCard"><h2>Tổng quan theo quý <select id="qSel">${qOptions(q)}</select><span class="sp"></span><button class="btn sec" id="qCopy">📋 Sao chép số liệu để gửi</button><button class="btn sec" id="qPrint">🖨 In</button></h2>
     <p class="sub">${esc(b.info.ten)}${b.info.mst ? ' – MST ' + esc(b.info.mst) : ''} · số liệu theo hóa đơn đến ${den ? dmy(den) : '…'}</p>
     <div class="qk ${T.length > 4 ? 'many' : ''}" style="grid-template-columns:repeat(${T.length},minmax(0,1fr))">${T.join('')}</div>
     <div class="qcols"><span class="lb">Hiện cột:</span>${QCOLS.map(([k, l]) => `<label class="qc ${qOn(k) ? 'on' : ''}"><input type="checkbox" data-k="${k}" ${qOn(k) ? 'checked' : ''}>${l}</label>`).join('')}</div>
@@ -469,6 +473,7 @@ function paneTQ(c, b) {
     <tr class="sum"><td class="l">CỘNG</td><td></td><td>${vnd(C.tong.vao)}</td><td>${vnd(C.tong.ra)}</td><td>${vnd(C.tong.conKT)}</td><td>${vnd(C.tong.phaiNop)}</td><td>${vnd(C.tong.daNop)}</td><td>${vnd(C.tong.con)}</td></tr></table></div>
     ${C.ngoai.length ? `<p class="warn">⚠ ${C.ngoai.length} dòng mua vào có kỳ kê khai ngoài năm ${ST.year} – không tính ở bảng này.</p>` : ''}</div>`;
   $('#qSel').onchange = e => { ST.q = e.target.value; paneTQ(c, b); };
+  $$('.wbox').forEach(el => el.onclick = () => { ST.tab = el.dataset.k; ST.f = { kind: el.dataset.k, q: '', ky: '', show: PAGE, w: el.dataset.w }; renderCompany(); });
   $$('.qcols input').forEach(x => x.onchange = () => { const k = x.dataset.k; QHIDE = x.checked ? QHIDE.filter(z => z !== k) : QHIDE.concat(k); try { localStorage.setItem('qHide', JSON.stringify(QHIDE)); } catch (e) { } paneTQ(c, b); });
   $('#qPrint').onclick = () => window.print();
   $('#qCopy').onclick = async () => {
@@ -483,32 +488,105 @@ function paneTQ(c, b) {
     toast('Đã sao chép số liệu ' + U.kyLabel(q) + ' – dán vào Zalo/email để gửi');
   };
 }
+/* ---------- CẢNH BÁO kiểm tra trước khi kê khai ---------- */
+const WTYPE = {
+  TT_TRUOC: { lv: 3, t: 'Thay thế HĐ kỳ trước?', d: 'Hóa đơn thay thế nhưng trong kỳ không thấy hóa đơn gốc bị thay thế. Nếu HĐ gốc đã kê khai kỳ trước thì thường KHÔNG kê HĐ thay thế kỳ này.', act: ['skip'] },
+  DC_TRUOC: { lv: 2, t: 'Điều chỉnh HĐ kỳ trước?', d: 'Hóa đơn điều chỉnh nhưng trong kỳ không thấy hóa đơn bị điều chỉnh. Kiểm tra HĐ gốc đã kê kỳ nào, đã hạch toán chung chưa.', act: ['skip'] },
+  TRA_HANG: { lv: 3, t: 'Hàng bán bị trả lại', d: 'Người bán là khách hàng / chi nhánh của công ty: HĐ này thường là trả lại hàng đã bán → không kê bên mua, đem qua bán ra (ghi âm).', act: ['move', 'always'] },
+  NH: { lv: 1, t: 'Lãi/phí ngân hàng', d: 'Hóa đơn ngân hàng không có thuế GTGT – thường không đưa vào bảng kê mua vào.', act: ['skip'] },
+  ZERO: { lv: 1, t: 'Hóa đơn 0 đồng', d: 'Không có giá trị, không có thuế.', act: ['skip'] },
+  CK: { lv: 0, t: 'Chiết khấu thương mại', d: 'Đã ghi số âm (giảm giá trị và thuế đầu vào).', act: [] },
+  HUY: { lv: 0, t: 'Bị thay thế / hủy', d: 'Đã tự loại khỏi số thuế.', act: [] }
+};
+const WACT = { skip: '🚫 Không tính', move: '↪ Đem qua bán ra', always: '♻ Luôn đem qua bán ra (MST này)', keep: '✓ Vẫn tính' };
+const pkey = x => (x.mst || '').trim() || U.norm(x.name);
+function pairUnmatched(list, isNew, isOld) { // ghép HĐ thay thế/điều chỉnh với HĐ gốc cùng kỳ: theo đối tác, rồi theo giá trị
+  const olds = list.filter(isOld), used = new Set(), ok = new Set(), news = list.filter(isNew);
+  for (const st of ['p', 'v']) for (const x of news) { if (ok.has(x)) continue; const o = olds.find(o => !used.has(o) && (st === 'p' ? pkey(o) === pkey(x) : Math.abs(Math.abs(o.val) - Math.abs(x.val)) <= Math.max(2, Math.abs(o.val) * .01))); if (o) { used.add(o); ok.add(x); } }
+  return news.filter(x => !ok.has(x));
+}
+function warnings(b) {
+  const W = new Map(), add = (x, code) => { if (WTYPE[code].lv && /^Đã kiểm tra/.test(x.pl || '')) return; (W.get(x) || W.set(x, []).get(x)).push(code); };
+  const mode = b.info.ky, own = String(b.info.mst || '').replace(/-.*/, ''), tra = new Set(b.info.traHang || []);
+  for (const kind of ['ban', 'mua']) {
+    const byK = {}; b[kind].forEach(x => { if (x.src && /^MUA:/.test(x.src)) return; const k = U.kyOfDate(x.date, mode); (byK[k] = byK[k] || []).push(x); });
+    Object.values(byK).forEach(L => {
+      pairUnmatched(L, x => /^HOA DON THAY THE$/.test(U.norm(x.status)), x => /BI THAY THE/.test(U.norm(x.status))).forEach(x => add(x, 'TT_TRUOC'));
+      pairUnmatched(L, x => /^HOA DON DIEU CHINH$/.test(U.norm(x.status)), x => /BI DIEU CHINH/.test(U.norm(x.status))).forEach(x => add(x, 'DC_TRUOC'));
+    });
+    b[kind].forEach(x => { if (PARSE.badStatus(x.status)) add(x, 'HUY'); if (x.ckInv || (x.ck && x.val < 0 && Math.abs(x.ck + x.val) <= 1)) add(x, 'CK'); });
+  }
+  b.mua.forEach(x => {
+    const m = String(x.mst || '').trim();
+    if (!x.moved && m && (tra.has(m) || (own && m.replace(/-.*/, '') === own))) add(x, 'TRA_HANG');
+    if (/NGAN HANG|BANK/.test(U.norm(x.name)) && !x.vat) add(x, 'NH');
+    if (!x.val && !x.vat && !/HO KINH DOANH|^HKD/.test(U.norm(x.name)) && !/^\d{12}$/.test(m)) add(x, 'ZERO');
+  });
+  return W;
+}
+/** đối tác vừa bán cho mình vừa mua của mình (có thể có HĐ trả lại hàng) */
+function doiTac(b) {
+  const buyers = new Set(b.ban.map(x => String(x.mst || '').trim()).filter(Boolean)), tra = new Set(b.info.traHang || []), G = new Map();
+  b.mua.forEach(x => { const m = String(x.mst || '').trim(); if (!m || tra.has(m) || x.moved || !buyers.has(m)) return; const g = G.get(m) || G.set(m, { mst: m, name: x.name, n: 0, vat: 0 }).get(m); g.n++; g.vat += x.vat; });
+  return [...G.values()];
+}
+function moveToBan(b, x) {
+  if (x.moved) return; x.moved = true; x.skip = true; x.pl = 'Đem qua bên BÁN (trả lại hàng bán)';
+  b.ban.push({ kh: 'TL' + (x.kh || ''), no: x.no, date: x.date, name: x.name, mst: x.mst, item: 'Trả lại hàng – HĐ mua vào ' + (x.kh || '') + ' ' + x.no, val: -Math.abs(x.val), vat: -Math.abs(x.vat), rate: x.rate, status: 'Trả lại hàng bán (từ HĐ mua vào)', ky: '', skip: false, note: '', src: 'MUA:' + x.no + '|' + x.mst, ck: 0, pl: 'Trả lại hàng bán' });
+}
+function unmoveToBan(b, x) { const k = 'MUA:' + x.no + '|' + x.mst; b.ban = b.ban.filter(z => z.src !== k); x.moved = false; x.skip = false; x.pl = ''; }
+function applyTraHang(b) { const tra = new Set(b.info.traHang || []); let n = 0; b.mua.forEach(x => { if (!x.moved && tra.has(String(x.mst || '').trim())) { moveToBan(b, x); n++; } }); return n; }
+function doAct(b, x, a) {
+  if (a === 'skip') { x.skip = true; x.pl = x.pl || 'Không tính (theo cảnh báo)'; }
+  else if (a === 'keep') { x.pl = 'Đã kiểm tra – vẫn tính'; x.skip = false; }
+  else if (a === 'move') moveToBan(b, x);
+  else if (a === 'always') { const m = String(x.mst || '').trim(); b.info.traHang = [...new Set((b.info.traHang || []).concat(m))]; applyTraHang(b); }
+}
+function warnSummary(b) {
+  const W = warnings(b), G = {};
+  W.forEach((codes, x) => codes.forEach(code => { const kind = b.mua.includes(x) ? 'mua' : 'ban', g = G[kind + code] = G[kind + code] || { kind, code, n: 0, vat: 0, open: 0 }; g.n++; g.vat += x.vat; if (!x.skip) g.open++; }));
+  return Object.values(G).sort((a, z) => WTYPE[z.code].lv - WTYPE[a.code].lv);
+}
 /* ---- bảng hóa đơn ---- */
 const PAGE = 300;
 function invPane(c, b, kind) {
   const mode = b.info.ky, list = b[kind], kys = U.kyList(ST.year, mode);
   const F = ST.f = ST.f && ST.f.kind === kind ? ST.f : { kind, q: '', ky: '', show: PAGE };
+  const WM = warnings(b), wv = x => (WM.get(x) || []).filter(cd => WTYPE[cd].lv > 0);
   const rows = list.map((x, i) => ({ x, i, k: kind === 'mua' ? BOOK.kyMua(x, mode) : U.kyOfDate(x.date, mode) }))
-    .filter(r => (!F.ky || r.k === F.ky) && (!F.q || U.norm([r.x.no, r.x.kh, r.x.name, r.x.mst, r.x.item, r.x.status].join(' ')).indexOf(U.norm(F.q)) >= 0))
+    .filter(r => (!F.w || (F.w === 'all' ? wv(r.x).length && !r.x.skip : (WM.get(r.x) || []).includes(F.w))) && (!F.ky || r.k === F.ky) && (!F.q || U.norm([r.x.no, r.x.kh, r.x.name, r.x.mst, r.x.item, r.x.status].join(' ')).indexOf(U.norm(F.q)) >= 0))
     .sort((a, z) => a.x.date - z.x.date || String(a.x.no).localeCompare(String(z.x.no), undefined, { numeric: true }));
   if (F.ck) { const keep = rows.filter(r => r.x.ck); rows.length = 0; rows.push(...keep); }
   const tv = rows.filter(r => !r.x.skip), sv = k => tv.reduce((s, r) => s + (r.x[k] || 0), 0), hasCk = list.some(x => x.ck);
   const P = $('#pane');
   P.innerHTML = `<div class="card"><div class="fbar"><input id="fq" placeholder="🔎 Tìm số HĐ, ${kind === 'ban' ? 'người mua' : 'người bán, MST'}, nội dung…" value="${esc(F.q)}"><select id="fky"><option value="">Tất cả kỳ</option>${kys.map(k => `<option ${k === F.ky ? 'selected' : ''}>${k}</option>`).join('')}</select>
+    <select id="fw" title="Lọc theo cảnh báo"><option value="">Mọi hóa đơn</option><option value="all" ${F.w === 'all' ? 'selected' : ''}>⚠ Cảnh báo chưa xử lý (${list.filter(x => wv(x).length && !x.skip).length})</option>${Object.keys(WTYPE).filter(cd => list.some(x => (WM.get(x) || []).includes(cd))).map(cd => `<option value="${cd}" ${F.w === cd ? 'selected' : ''}>${WTYPE[cd].t} (${list.filter(x => (WM.get(x) || []).includes(cd)).length})</option>`).join('')}</select>
     ${hasCk ? `<label class="ck" style="margin:0"><input type="checkbox" id="fck" ${F.ck ? 'checked' : ''}> Chỉ HĐ có chiết khấu (${list.filter(x => x.ck).length})</label>` : ''}<span class="sp"></span><span class="mut">${rows.length} dòng · tính thuế: chưa thuế <b>${vnd(sv('val'))}</b>${hasCk ? ` · chiết khấu <b>${vnd(sv('ck'))}</b>` : ''} · VAT <b>${vnd(sv('vat'))}</b></span></div>
-    ${list.length ? `<div class="tw tall"><table class="tb inv"><tr><th class="l">Ký hiệu</th><th class="l">Số HĐ</th><th>Ngày</th><th class="l">${kind === 'ban' ? 'Người mua' : 'Người bán'}</th><th class="l">MST</th><th class="l">${kind === 'ban' ? 'Nội dung' : 'Mặt hàng'}</th><th>Chưa thuế</th>${hasCk ? '<th title="Tổng tiền chiết khấu thương mại trên hóa đơn – đã trừ sẵn trong số chưa thuế">Chiết khấu</th>' : ''}${kind === 'mua' ? '<th>TS</th>' : ''}<th>VAT</th><th>${kind === 'mua' ? 'Kỳ tính' : 'Kỳ'}</th><th>Tính thuế</th><th></th></tr>
+    ${list.length ? `<div class="tw tall"><table class="tb inv"><tr><th class="l">Ký hiệu</th><th class="l">Số HĐ</th><th>Ngày</th><th class="l">${kind === 'ban' ? 'Người mua' : 'Người bán'}</th><th class="l">MST</th><th class="l">${kind === 'ban' ? 'Nội dung' : 'Mặt hàng'}</th><th>Chưa thuế</th>${hasCk ? '<th title="Tổng tiền chiết khấu thương mại trên hóa đơn – đã trừ sẵn trong số chưa thuế">Chiết khấu</th>' : ''}${kind === 'mua' ? '<th>TS</th>' : ''}<th>VAT</th><th>${kind === 'mua' ? 'Kỳ tính' : 'Kỳ'}</th><th>Tính thuế</th><th class="l">Cảnh báo / phân loại</th><th></th></tr>
     ${rows.slice(0, F.show).map(({ x, i, k }) => `<tr class="${x.skip ? 'off' : ''}"><td class="l">${esc(x.kh)}</td><td class="l"><b>${esc(x.no)}</b></td><td>${dmy(x.date)}</td><td class="l clip" title="${esc(x.name)}">${esc(x.name)}</td><td class="l">${esc(x.mst)}</td><td class="l clip" title="${esc(x.item)}">${esc(x.item)}${x.status && !/^HOA DON MOI$/.test(U.norm(x.status)) ? ` <span class="chip ${PARSE.badStatus(x.status) ? 'r' : /DIEU CHINH/.test(U.norm(x.status)) ? 'y' : ''}">${esc(x.status)}</span>` : ''}</td><td>${vnd(x.val)}</td>${hasCk ? `<td class="${x.ck ? 'ckc' : 'mut'}">${x.ck ? vnd(x.ck) : ''}</td>` : ''}${kind === 'mua' ? `<td>${esc(x.rate)}</td>` : ''}<td>${vnd(x.vat)}</td>
       <td>${kind === 'mua' ? `<select class="kyIn" data-i="${i}" title="Kỳ kê khai: mặc định theo ngày hóa đơn"><option value="">${U.kyOfDate(x.date, mode)}</option>${U.kyList(ST.year, mode).concat(U.kyList(ST.year + 1, mode).slice(0, 2)).filter(z => z !== U.kyOfDate(x.date, mode)).map(z => `<option ${z === x.ky ? 'selected' : ''}>${z}</option>`).join('')}</select>` : k}</td>
-      <td><label class="sw"><input type="checkbox" class="skipIn" data-i="${i}" ${x.skip ? '' : 'checked'}><i></i></label></td><td><button class="ic del" data-i="${i}" title="Xóa dòng">✕</button></td></tr>`).join('')}</table></div>
+      <td><label class="sw"><input type="checkbox" class="skipIn" data-i="${i}" ${x.skip ? '' : 'checked'}><i></i></label></td><td class="l wcell">${(WM.get(x) || []).map(cd => `<button class="wchip w${WTYPE[cd].lv}${x.skip && WTYPE[cd].lv ? ' done' : ''}" data-i="${i}" data-w="${cd}" title="${esc(WTYPE[cd].d)}">${WTYPE[cd].lv >= 3 ? '⚠ ' : WTYPE[cd].lv ? '! ' : ''}${WTYPE[cd].t}</button>`).join('')}${x.pl ? `<span class="pl" title="Phân loại">${esc(x.pl)}</span>` : ''}${x.moved ? ` <button class="ic unmv" data-i="${i}" title="Hoàn tác: trả về mua vào">↩</button>` : ''}</td><td><button class="ic del" data-i="${i}" title="Xóa dòng">✕</button></td></tr>`).join('')}</table></div>
     ${rows.length > F.show ? `<div class="c"><button class="btn sec" id="more">Xem thêm ${Math.min(PAGE, rows.length - F.show)} dòng</button></div>` : ''}`
     : `<div class="empty">Chưa có hóa đơn ${kind === 'ban' ? 'bán ra' : 'mua vào'} năm ${ST.year}. Bấm <b>⬆ Nhập file hóa đơn</b> hoặc bỏ file vào thư mục <b>${kind === 'ban' ? 'BAN RA' : 'MUA VAO'}</b> rồi bấm <b>📂 Quét</b>.</div>`}</div>`;
   let tm; $('#fq').oninput = e => { clearTimeout(tm); tm = setTimeout(() => { F.q = e.target.value; F.show = PAGE; invPane(c, b, kind); const el = $('#fq'); el.focus(); el.setSelectionRange(el.value.length, el.value.length); }, 250); };
   $('#fky').onchange = e => { F.ky = e.target.value; F.show = PAGE; invPane(c, b, kind); };
+  $('#fw').onchange = e => { F.w = e.target.value; F.show = PAGE; invPane(c, b, kind); };
+  $$('.wchip').forEach(el => el.onclick = e => { e.stopPropagation(); wMenu(el, c, b, kind, list[+el.dataset.i], el.dataset.w); });
+  $$('.unmv').forEach(el => el.onclick = () => { unmoveToBan(b, list[+el.dataset.i]); markDirty(); invPane(c, b, kind); toast('Đã trả hóa đơn về mua vào'); });
   if ($('#fck')) $('#fck').onchange = e => { F.ck = e.target.checked; F.show = PAGE; invPane(c, b, kind); };
   if ($('#more')) $('#more').onclick = () => { F.show += PAGE; invPane(c, b, kind); };
   $$('.skipIn').forEach(x => x.onchange = () => { list[+x.dataset.i].skip = !x.checked; markDirty(); invPane(c, b, kind); });
   $$('.kyIn').forEach(x => x.onchange = () => { list[+x.dataset.i].ky = x.value; markDirty(); });
   $$('.del').forEach(x => x.onclick = () => { const it = list[+x.dataset.i]; if (!confirm('Xóa hóa đơn ' + it.no + ' (' + it.name + ') khỏi sổ?')) return; list.splice(+x.dataset.i, 1); markDirty(); invPane(c, b, kind); });
+}
+function wMenu(el, c, b, kind, x, code) {
+  document.querySelectorAll('.wmenu').forEach(m => m.remove());
+  const T = WTYPE[code], m = document.createElement('div'); m.className = 'wmenu';
+  const acts = (T.act || []).concat(T.lv ? ['keep'] : []);
+  m.innerHTML = `<b>${esc(T.t)}</b><p>${esc(T.d)}</p><div class="mut">HĐ ${esc(x.kh)} ${esc(x.no)} · ${dmy(x.date)} · ${esc(x.name)} · VAT ${vnd(x.vat)}</div>${acts.length ? '<div class="wa">' + acts.map(a => `<button class="btn ${a === 'keep' ? 'sec' : ''}" data-a="${a}">${WACT[a]}</button>`).join('') + '</div>' : ''}`;
+  document.body.appendChild(m); const r = el.getBoundingClientRect(); m.style.top = Math.min(innerHeight - m.offsetHeight - 10, r.bottom + 6) + 'px'; m.style.left = Math.max(10, Math.min(innerWidth - m.offsetWidth - 10, r.left - 120)) + 'px';
+  m.querySelectorAll('button').forEach(bt => bt.onclick = () => { doAct(b, x, bt.dataset.a); m.remove(); markDirty(); invPane(c, b, kind); toast(WACT[bt.dataset.a].replace(/^\S+ /, '') + ' – HĐ ' + x.no); });
+  setTimeout(() => document.addEventListener('click', function off(e) { if (!m.contains(e.target)) { m.remove(); document.removeEventListener('click', off); } }), 0);
 }
 const paneBan = (c, b) => invPane(c, b, 'ban'), paneMua = (c, b) => invPane(c, b, 'mua');
 function paneNop(c, b) {
