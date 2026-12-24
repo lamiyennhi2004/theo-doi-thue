@@ -228,7 +228,7 @@ const PARSE = (() => {
       rate: f(['THUE SUAT']),
       status: f(['TRANG THAI', 'TINH CHAT']),
       ky: [f(['KY KE KHAI'], /THEO NGAY/), f(['KY DA KE KHAI']), f(['KY TINH'])].filter(x => x >= 0),
-      skip: f(['KHONG TINH']), note: f(['GHI CHU']), src: f(['NGUON FILE', 'NGUON'])
+      skip: f(['KHONG TINH']), note: f(['GHI CHU']), src: f(['NGUON FILE', 'NGUON']), ck: f(['CHIET KHAU'])
     };
     if (c.no < 0 || c.date < 0) return null;
     // xác định chiều
@@ -258,7 +258,7 @@ const PARSE = (() => {
       lines.push({ kh, no, date: d, name: pname >= 0 ? String(r[pname] || '').trim() : '', mst: pmst >= 0 ? String(r[pmst] == null ? '' : r[pmst]).trim().replace(/\.0+$/, '') : '',
         item: c.item >= 0 ? String(r[c.item] || '').trim() : '', val: U.num(r[c.val]), vat: c.vat >= 0 ? U.num(r[c.vat]) : 0, rate,
         status: c.status >= 0 ? String(r[c.status] || '').trim() : '', ky: kyRaw != null ? String(kyRaw).trim() : '',
-        skip: c.skip >= 0 && /^X$|^CO$|^1$|^TRUE$/.test(N(r[c.skip])), note: c.note >= 0 ? String(r[c.note] || '').trim() : '', src: c.src >= 0 ? String(r[c.src] || '').trim() : '' });
+        skip: c.skip >= 0 && /^X$|^CO$|^1$|^TRUE$/.test(N(r[c.skip])), note: c.note >= 0 ? String(r[c.note] || '').trim() : '', src: c.src >= 0 ? String(r[c.src] || '').trim() : '', ck: c.ck >= 0 ? U.num(r[c.ck]) : 0 });
     }
     if (kind === 'ban') { // gộp theo hóa đơn
       const G = new Map();
@@ -334,23 +334,27 @@ const BOOK = (() => {
     const head = (arr) => arr.map(v => ({ v, s: S.head }));
     // Bán ra
     const BR = [[{ v: 'BÁN RA – HÓA ĐƠN ĐẦU RA NĂM ' + y, s: S.title }], [{ v: 'TỔNG CỘNG', s: S.totT }, { v: '', s: S.totT }, { v: '', s: S.totT }, { v: '', s: S.totT }, { v: '', s: S.totT }, { v: '', s: S.totT }, null, null], [{ v: 'Cột "Không tính" gõ x để loại hóa đơn khỏi bảng tổng (hủy, bị thay thế…). Có thể sửa trực tiếp trong Excel, mở lại web là tự cập nhật.', s: S.note }],
-      head(['Ký hiệu HĐ', 'Số HĐ', 'Ngày HĐ', 'Người mua', 'MST người mua', 'Nội dung', 'Doanh số chưa thuế', 'Thuế GTGT', 'Trạng thái', 'Tháng', 'Kỳ kê khai', 'Không tính', 'Nguồn file'])];
+      head(['Ký hiệu HĐ', 'Số HĐ', 'Ngày HĐ', 'Người mua', 'MST người mua', 'Nội dung', 'Doanh số chưa thuế', 'Thuế GTGT', 'Trạng thái', 'Tháng', 'Kỳ kê khai', 'Không tính', 'Nguồn file', 'Chiết khấu TM'])];
     const banS = b.ban.slice().sort((a, c) => a.date - c.date || (a.kh > c.kh ? 1 : a.kh < c.kh ? -1 : 0) || (+a.no - +c.no));
     const kyF = r => m === 'M' ? `RIGHT("0"&MONTH(C${r}),2)&"/"&YEAR(C${r})` : `"Q"&ROUNDUP(MONTH(C${r})/3,0)&"/"&YEAR(C${r})`;
-    banS.forEach((x, i) => { const r = 5 + i; BR.push([{ v: x.kh, s: S.txtC }, { v: /^\d+$/.test(x.no) ? +x.no : x.no, s: S.txtC }, x.date, { v: x.name, s: S.txt }, { v: x.mst, s: S.txtC }, { v: x.item, s: S.txt }, { v: x.val, s: S.num }, { v: x.vat, s: S.num }, { v: x.status, s: S.txt }, { v: x.date.getMonth() + 1, f: `MONTH(C${r})`, s: S.txtC }, { v: U.kyOfDate(x.date, m), f: kyF(r), s: S.txtC }, { v: x.skip ? 'x' : '', s: S.inp }, { v: x.src || '', s: S.txt }]); });
+    banS.forEach((x, i) => { const r = 5 + i; BR.push([{ v: x.kh, s: S.txtC }, { v: /^\d+$/.test(x.no) ? +x.no : x.no, s: S.txtC }, x.date, { v: x.name, s: S.txt }, { v: x.mst, s: S.txtC }, { v: x.item, s: S.txt }, { v: x.val, s: S.num }, { v: x.vat, s: S.num }, { v: x.status, s: S.txt }, { v: x.date.getMonth() + 1, f: `MONTH(C${r})`, s: S.txtC }, { v: U.kyOfDate(x.date, m), f: kyF(r), s: S.txtC }, { v: x.skip ? 'x' : '', s: S.inp }, { v: x.src || '', s: S.txt }, { v: x.ck || 0, s: S.num }]); });
     const nb = banS.length, lb = 4 + Math.max(nb, 1);
     BR[1][3] = { v: banS.filter(x => !x.skip).length + ' hóa đơn tính thuế', s: S.totT };
     BR[1][6] = { v: banS.filter(x => !x.skip).reduce((s, x) => s + x.val, 0), f: `SUMIFS(G5:G${lb},L5:L${lb},"<>x")`, s: S.totN };
     BR[1][7] = { v: banS.filter(x => !x.skip).reduce((s, x) => s + x.vat, 0), f: `SUMIFS(H5:H${lb},L5:L${lb},"<>x")`, s: S.totN };
+    for (let k = 8; k < 13; k++) if (BR[1][k] === undefined) BR[1][k] = null;
+    BR[1][13] = { v: banS.filter(x => !x.skip).reduce((s, x) => s + (x.ck || 0), 0), f: `SUMIFS(N5:N${lb},L5:L${lb},"<>x")`, s: S.totN };
     // Mua vào
     const MV = [[{ v: 'MUA VÀO – HÓA ĐƠN ĐẦU VÀO NĂM ' + y, s: S.title }], [{ v: 'TỔNG CỘNG', s: S.totT }, { v: '', s: S.totT }, { v: '', s: S.totT }, { v: '', s: S.totT }, { v: '', s: S.totT }, { v: '', s: S.totT }], [{ v: '"Kỳ kê khai (nhập)": để trống = kỳ theo ngày hóa đơn; gõ ' + (m === 'M' ? '01/2027' : 'Q1/2027') + ' nếu kê khai bổ sung kỳ khác. "Không tính" gõ x để loại khỏi bảng tổng.', s: S.note }],
-      head(['Ký hiệu HĐ', 'Số HĐ', 'Ngày HĐ', 'Người bán', 'MST người bán', 'Mặt hàng', 'Giá trị chưa thuế', 'Thuế suất', 'Thuế GTGT', 'Tháng', 'Kỳ theo ngày HĐ', 'Kỳ kê khai (nhập)', 'Kỳ tính', 'Không tính', 'Ghi chú', 'Nguồn file'])];
+      head(['Ký hiệu HĐ', 'Số HĐ', 'Ngày HĐ', 'Người bán', 'MST người bán', 'Mặt hàng', 'Giá trị chưa thuế', 'Thuế suất', 'Thuế GTGT', 'Tháng', 'Kỳ theo ngày HĐ', 'Kỳ kê khai (nhập)', 'Kỳ tính', 'Không tính', 'Ghi chú', 'Nguồn file', 'Chiết khấu TM'])];
     const muaS = b.mua.slice().sort((a, c) => a.date - c.date || (a.mst > c.mst ? 1 : -1));
-    muaS.forEach((x, i) => { const r = 5 + i; MV.push([{ v: x.kh, s: S.txtC }, { v: /^\d+$/.test(x.no) && x.no.length < 15 ? +x.no : x.no, s: S.txtC }, x.date, { v: x.name, s: S.txt }, { v: x.mst, s: S.txtC }, { v: x.item, s: S.txt }, { v: x.val, s: S.num }, { v: x.rate, s: S.txtC }, { v: x.vat, s: S.num }, { v: x.date.getMonth() + 1, f: `MONTH(C${r})`, s: S.txtC }, { v: U.kyOfDate(x.date, m), f: kyF(r), s: S.txtC }, { v: x.ky || '', s: S.inp }, { v: kyMua(x, m), f: `IF(L${r}<>"",L${r},K${r})`, s: S.txtC }, { v: x.skip ? 'x' : '', s: S.inp }, { v: x.note || '', s: S.txt }, { v: x.src || '', s: S.txt }]); });
+    muaS.forEach((x, i) => { const r = 5 + i; MV.push([{ v: x.kh, s: S.txtC }, { v: /^\d+$/.test(x.no) && x.no.length < 15 ? +x.no : x.no, s: S.txtC }, x.date, { v: x.name, s: S.txt }, { v: x.mst, s: S.txtC }, { v: x.item, s: S.txt }, { v: x.val, s: S.num }, { v: x.rate, s: S.txtC }, { v: x.vat, s: S.num }, { v: x.date.getMonth() + 1, f: `MONTH(C${r})`, s: S.txtC }, { v: U.kyOfDate(x.date, m), f: kyF(r), s: S.txtC }, { v: x.ky || '', s: S.inp }, { v: kyMua(x, m), f: `IF(L${r}<>"",L${r},K${r})`, s: S.txtC }, { v: x.skip ? 'x' : '', s: S.inp }, { v: x.note || '', s: S.txt }, { v: x.src || '', s: S.txt }, { v: x.ck || 0, s: S.num }]); });
     const lm = 4 + Math.max(muaS.length, 1);
     MV[1][3] = { v: muaS.filter(x => !x.skip).length + ' dòng tính thuế', s: S.totT };
     MV[1][6] = { v: muaS.filter(x => !x.skip).reduce((s, x) => s + x.val, 0), f: `SUMIFS(G5:G${lm},N5:N${lm},"<>x")`, s: S.totN };
     MV[1][8] = { v: muaS.filter(x => !x.skip).reduce((s, x) => s + x.vat, 0), f: `SUMIFS(I5:I${lm},N5:N${lm},"<>x")`, s: S.totN };
+    for (let k = 6; k < 16; k++) if (MV[1][k] === undefined) MV[1][k] = null;
+    MV[1][16] = { v: muaS.filter(x => !x.skip).reduce((s, x) => s + (x.ck || 0), 0), f: `SUMIFS(Q5:Q${lm},N5:N${lm},"<>x")`, s: S.totN };
     // Thuế đã nộp
     const ND = [[{ v: 'THUẾ GTGT ĐÃ NỘP NĂM ' + y, s: S.title }], [{ v: 'Kỳ thuế ghi đúng dạng ' + (m === 'M' ? '12/' + y : 'Q4/' + y) + ' để bảng tổng tự cộng.', s: S.note }], [], head(['Ngày nộp', 'Kỳ thuế', 'Số tiền', 'Số chứng từ', 'Ghi chú'])];
     b.nop.slice().sort((a, c) => (a.date || 0) - (c.date || 0)).forEach(x => ND.push([x.date || '', { v: x.ky, s: S.txtC }, { v: x.amt, s: S.num }, { v: x.ct || '', s: S.txt }, { v: x.note || '', s: S.txt }]));
@@ -378,8 +382,8 @@ const BOOK = (() => {
     if (C.ngoai.length) BT.push([], [{ v: '⚠ ' + C.ngoai.length + ' dòng mua vào có kỳ kê khai ngoài năm ' + y + ' (không tính ở bảng này).', s: S.note }]);
     return [
       { name: SH.tong, rows: BT, cols: [14, 20, 22, 18, 20, 22, 18, 18], merges: ['A1:H1', 'A2:H2', 'A3:H3'], heights: { 5: 30, 6: 30, 9: 32, 25: 32 }, tab: true },
-      { name: SH.ban, rows: BR, cols: [12, 10, 12, 36, 15, 44, 18, 15, 22, 8, 11, 10, 26], freeze: { row: 4 }, filter: 'A4:M' + lb, landscape: true },
-      { name: SH.mua, rows: MV, cols: [12, 12, 12, 40, 15, 44, 18, 9, 15, 8, 12, 14, 11, 10, 22, 26], freeze: { row: 4 }, filter: 'A4:P' + lm, landscape: true },
+      { name: SH.ban, rows: BR, cols: [12, 10, 12, 36, 15, 44, 18, 15, 22, 8, 11, 10, 26, 16], freeze: { row: 4 }, filter: 'A4:N' + lb, landscape: true },
+      { name: SH.mua, rows: MV, cols: [12, 12, 12, 40, 15, 44, 18, 9, 15, 8, 12, 14, 11, 10, 22, 26, 16], freeze: { row: 4 }, filter: 'A4:Q' + lm, landscape: true },
       { name: SH.nop, rows: ND, cols: [13, 12, 18, 22, 40], freeze: { row: 4 } },
       { name: SH.info, rows: TT, cols: [30, 60] }];
   }
@@ -388,7 +392,7 @@ const BOOK = (() => {
   function merge(b, kind, items) {
     if (kind === 'nop') { const have = new Set(b.nop.map(x => (x.date ? x.date.getTime() : '') + '|' + x.amt + '|' + x.ky)); let n = 0; items.forEach(x => { x.ky = U.kyNorm(x.ky, b.info.ky) || x.ky; const k = (x.date ? x.date.getTime() : '') + '|' + x.amt + '|' + x.ky; if (!have.has(k)) { have.add(k); b.nop.push(x); n++; } }); return { them: n, trung: items.length - n }; }
     const key = kind === 'ban' ? keyBan : keyMua, list = b[kind], have = new Set(list.map(key)); let n = 0, du = 0; const added = new Set();
-    items.forEach(x => { const k = key(x); if (have.has(k) && !added.has(k)) { du++; return; } if (kind === 'mua') { x.ky = U.kyNorm(x.ky, b.info.ky); if (x.ky === U.kyOfDate(x.date, b.info.ky)) x.ky = ''; } list.push(x); added.add(k); have.add(k); n++; });
+    const byK = new Map(list.map(z => [key(z), z])); items.forEach(x => { const k = key(x); if (have.has(k) && !added.has(k)) { du++; const o = byK.get(k); if (o && !o.ck && x.ck) { o.ck = x.ck; n += 0; b._ckUpd = (b._ckUpd || 0) + 1; } return; } if (kind === 'mua') { x.ky = U.kyNorm(x.ky, b.info.ky); if (x.ky === U.kyOfDate(x.date, b.info.ky)) x.ky = ''; } list.push(x); added.add(k); have.add(k); n++; });
     return { them: n, trung: du };
   }
   /** năm của 1 dòng */
