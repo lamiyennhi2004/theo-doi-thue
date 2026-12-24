@@ -529,8 +529,9 @@ function dlgKH(d) {
    <label>Trạng thái<select id="k_tt">${TT_LIST.map(t => `<option ${t === d.tt ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
    ${f('lienhe', 'Người liên hệ')}${f('dt', 'Điện thoại')}${f('email', 'Email', 'email')}${f('batdau', 'Ngày nhận làm', 'date')}${f('phi', 'Phí dịch vụ/tháng', '', '0')}${f('ma', 'Mã KH', '', DM.nextMa())}
    <label class="w2">Ghi chú<input id="k_ghichu" value="${esc(d.ghichu || '')}"></label>
-   ${isNew ? `${f('folder', 'Tên thư mục (để trống = theo tên)', '', 'LOCAL GAMING')}<label>Khấu trừ chuyển sang đầu năm ${ST.year}<input id="k_dau" value="0"></label>` : `<p class="sub w2">Thư mục sổ thuế: <b>${esc(d.folder || 'chưa có')}</b></p>`}</div>
+   ${isNew ? `${f('folder', 'Tên thư mục (để trống = theo tên công ty)', '', '')}<label>Khấu trừ chuyển sang đầu năm ${ST.year}<input id="k_dau" value="0"></label>` : `<p class="sub w2">Thư mục sổ thuế: <b>${esc(d.folder || 'chưa có')}</b></p>`}</div>
    <div class="row r">${!isNew && c ? '<button class="btn sec" id="kOpen">📒 Mở sổ thuế</button>' : ''}${!isNew && !c ? '<button class="btn sec" id="kDel">🗑 Xóa khỏi danh mục</button>' : ''}<span class="sp"></span><button class="btn sec" id="kX">Hủy</button><button class="btn" id="kOK">${isNew ? 'Tạo khách hàng & sổ thuế' : 'Lưu'}</button></div>`);
+  if ($('#k_folder')) { const sync = () => $('#k_folder').placeholder = safeName($('#k_ten').value); $('#k_ten').addEventListener('input', sync); sync(); }
   $('#k_phi').oninput = e => { const n = U.num(e.target.value); e.target.value = n ? vnd(n) : ''; };
   $('#kX').onclick = () => m.hidden = true;
   if ($('#kOpen')) $('#kOpen').onclick = () => { m.hidden = true; ST.cur = c; ST.tab = 'tq'; render(); };
