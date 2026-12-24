@@ -2,7 +2,7 @@
 (function () {
   if (!/hoadondientu\.gdt\.gov\.vn/.test(location.hostname)) { alert('Mở trang hoadondientu.gdt.gov.vn, đăng nhập xong rồi bấm lại nút "Kéo hóa đơn về VALA".'); return; }
   if (document.getElementById('valaKeo')) { document.getElementById('valaKeo').style.display = 'block'; return; }
-  var VER = 'v3';
+  var VER = 'v4';
   /* ---------- tìm địa chỉ máy chủ dữ liệu mà chính trang cổng thuế đang dùng ---------- */
   var SEEN = window.__valaSeen = window.__valaSeen || { bases: [], auth: '', hdr: null, cred: false, full: '' };
   function noteUrl(u) { try { if (/\/(?:sco-)?query\/invoices\//.test(String(u))) SEEN.full = String(u); var m = String(u).match(/^(https?:\/\/[^/]+(?:\/[^?]*?)?)\/(?:sco-)?query\/invoices\//); if (m && SEEN.bases.indexOf(m[1]) < 0) SEEN.bases.unshift(m[1]); } catch (e) { } }
@@ -16,7 +16,7 @@
     XMLHttpRequest.prototype.send = function () { if (/\/(?:sco-)?query\/invoices\//.test(this.__vu || '')) { SEEN.hdr = this.__vh; SEEN.cred = !!this.withCredentials; } return osd.apply(this, arguments); };
   }
   var CANDS = function () { var c = SEEN.bases.slice(); ['https://hoadondientu.gdt.gov.vn:30000', location.origin + ':30000', location.origin + '/api', location.origin].forEach(function (x) { if (c.indexOf(x) < 0) c.push(x); }); return c; };
-  var API = '', MODE = 'auth';
+  var API = '', MODE = 'auth', TPL = null;
   function opts(mode) {
     var h = { Accept: 'application/json, text/plain, */*' };
     if (mode === 'copy' && SEEN.hdr) { for (var k in SEEN.hdr) h[k] = SEEN.hdr[k]; return { headers: h, credentials: SEEN.cred ? 'include' : 'same-origin' }; }
@@ -39,17 +39,18 @@
   var iso = function (d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); };
   var now = new Date(), d1 = new Date(now.getFullYear(), now.getMonth(), 1);
   var box = document.createElement('div'); box.id = 'valaKeo';
-  box.innerHTML = '<style>#valaKeo{position:fixed;top:16px;right:16px;z-index:2147483647;width:360px;background:#fff;border:1px solid #cfe9d8;border-radius:16px;box-shadow:0 20px 60px rgba(0,40,20,.25);font:14px/1.45 "Segoe UI",Arial,sans-serif;color:#0f172a;padding:16px 18px}#valaKeo h3{margin:0 0 2px;font-size:16px;color:#065f46}#valaKeo .s{color:#64748b;font-size:12px;margin-bottom:10px}#valaKeo label{display:flex;align-items:center;gap:7px;margin:5px 0;font-size:13px}#valaKeo .r{display:flex;gap:8px}#valaKeo .r label{flex:1;flex-direction:column;align-items:stretch;gap:2px;font-weight:600;color:#475569;font-size:12px}#valaKeo input[type=date]{border:1px solid #d6e5dc;border-radius:8px;padding:5px 7px;font:inherit}#valaKeo button{border:0;border-radius:10px;padding:9px 14px;font:700 14px inherit;cursor:pointer}#valaKeo .go{background:linear-gradient(135deg,#22c55e,#15803d);color:#fff;width:100%;margin-top:8px}#valaKeo .go:disabled{opacity:.6}#valaKeo .x{position:absolute;top:8px;right:10px;background:none;color:#94a3b8;font-size:18px;padding:2px 6px}#valaKeo .log{margin-top:10px;max-height:300px;overflow:auto;font-size:12px;background:#f6fbf8;border-radius:10px;padding:8px 10px;white-space:pre-wrap;display:none}#valaKeo .bar{height:6px;background:#e7f3ec;border-radius:9px;margin-top:8px;overflow:hidden;display:none}#valaKeo .bar i{display:block;height:100%;width:0;background:#22c55e;transition:width .2s}</style>' +
+  box.innerHTML = '<style>#valaKeo{position:fixed;top:16px;right:16px;z-index:2147483647;width:360px;background:#fff;border:1px solid #cfe9d8;border-radius:16px;box-shadow:0 20px 60px rgba(0,40,20,.25);font:14px/1.45 "Segoe UI",Arial,sans-serif;color:#0f172a;padding:16px 18px}#valaKeo h3{margin:0 0 2px;font-size:16px;color:#065f46}#valaKeo .s{color:#64748b;font-size:12px;margin-bottom:10px}#valaKeo label{display:flex;align-items:center;gap:7px;margin:5px 0;font-size:13px}#valaKeo .r{display:flex;gap:8px}#valaKeo .r label{flex:1;flex-direction:column;align-items:stretch;gap:2px;font-weight:600;color:#475569;font-size:12px}#valaKeo input[type=date]{border:1px solid #d6e5dc;border-radius:8px;padding:5px 7px;font:inherit}#valaKeo button{border:0;border-radius:10px;padding:9px 14px;font:700 14px inherit;cursor:pointer}#valaKeo .go{background:linear-gradient(135deg,#22c55e,#15803d);color:#fff;width:100%;margin-top:8px}#valaKeo .go:disabled{opacity:.6}#valaKeo .x{position:absolute;top:8px;right:10px;background:none;color:#94a3b8;font-size:18px;padding:2px 6px}#valaKeo .log{margin-top:10px;max-height:300px;overflow:auto;font-size:12px;background:#f6fbf8;border-radius:10px;padding:8px 10px;white-space:pre-wrap;word-break:break-all;display:none}#valaKeo .cp{display:none;margin-top:6px;background:#fff;border:1.5px solid #bfe5cd;color:#15803d;width:100%;font-size:13px;padding:7px}#valaKeo .bar{height:6px;background:#e7f3ec;border-radius:9px;margin-top:8px;overflow:hidden;display:none}#valaKeo .bar i{display:block;height:100%;width:0;background:#22c55e;transition:width .2s}</style>' +
     '<button class="x" title="Đóng">×</button><h3>Kéo hóa đơn về VALA <small style="color:#94a3b8;font-weight:500">' + VER + '</small></h3><div class="s">Dùng phiên đăng nhập hiện tại trên cổng thuế · không cần mật khẩu</div>' +
     '<div class="r"><label>Từ ngày<input type="date" id="vkTu" value="' + iso(d1) + '"></label><label>Đến ngày<input type="date" id="vkDen" value="' + iso(now) + '"></label></div>' +
     '<label><input type="checkbox" id="vkBan" checked> Hóa đơn bán ra</label><label><input type="checkbox" id="vkMua" checked> Hóa đơn mua vào</label>' +
     '<label><input type="checkbox" id="vkMtt" checked> Gồm hóa đơn máy tính tiền</label><label><input type="checkbox" id="vkCt"> Kèm chi tiết hàng hóa (chậm – mỗi hóa đơn 1 lần tải)</label>' +
-    '<button class="go" id="vkGo">⬇ Kéo hóa đơn</button><div class="bar"><i></i></div><div class="log" id="vkLog"></div>';
+    '<button class="go" id="vkGo">⬇ Kéo hóa đơn</button><div class="bar"><i></i></div><div class="log" id="vkLog"></div><button class="cp" id="vkCp">📋 Sao chép nhật ký để gửi (không chứa mật khẩu, mã phiên)</button>';
   document.body.appendChild(box);
   var $ = function (id) { return document.getElementById(id); };
+  setTimeout(function () { $('vkCp').onclick = function () { var t = 'VALA ' + VER + '\n' + logEl.textContent.replace(/eyJ[\w-]+\.[\w-]+\.[\w-]+/g, '[mã phiên]'); var done = function () { $('vkCp').textContent = '✓ Đã sao chép – dán vào khung chat gửi Claude'; }; if (navigator.clipboard) navigator.clipboard.writeText(t).then(done, function () { prompt('Sao chép đoạn này:', t); }); else prompt('Sao chép đoạn này:', t); }; }, 0);
   box.querySelector('.x').onclick = function () { box.style.display = 'none'; };
   var logEl = $('vkLog'), bar = box.querySelector('.bar'), barI = bar.querySelector('i');
-  function log(t) { logEl.style.display = 'block'; logEl.textContent += t + '\n'; logEl.scrollTop = 1e9; }
+  function log(t) { logEl.style.display = 'block'; $('vkCp').style.display = 'block'; logEl.textContent += t + '\n'; logEl.scrollTop = 1e9; }
   function prog(p) { bar.style.display = 'block'; barI.style.width = Math.round(p * 100) + '%'; }
   var sleep = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
   /* ---------- gọi API ---------- */
@@ -72,6 +73,7 @@
     var search = 'tdlap=ge=' + dd(a) + 'T00:00:00;tdlap=le=' + dd(b) + 'T23:59:59' + (extra || '');
     do {
       var q = base + '/invoices/' + kind + '?sort=tdlap:desc,khmshdon:asc,shdon:desc&size=50' + (state ? '&state=' + encodeURIComponent(state) : '') + '&search=' + encodeURIComponent(search).replace(/%3D/g, '=').replace(/%3B/g, ';');
+      if (TPL) { var u = new URL(API + base + '/invoices/' + kind); TPL.params.forEach(function (v, k) { if (!/^(search|state|size|page)$/i.test(k)) u.searchParams.set(k, v); }); u.searchParams.set('size', '50'); if (state) u.searchParams.set('state', state); u.searchParams.set('search', search); q = u.href.slice(API.length); }
       var j = await get(q), ds = (j && (j.datas || j.data)) || [];
       all = all.concat(ds); state = j && j.state; page++;
       if (page === 1 || page % 5 === 0) log('  ' + label + ' ' + dd(a) + '–' + dd(b) + ': ' + all.length + (j.total ? '/' + j.total : '') + ' hóa đơn');
@@ -127,16 +129,25 @@
   /* ---------- chạy ---------- */
   $('vkGo').onclick = async function () {
     var btn = this; TK = token();
-    if (!TK) { alert('Chưa thấy phiên đăng nhập. Hãy đăng nhập cổng thuế trước rồi bấm lại.'); return; }
+
     var a = new Date($('vkTu').value + 'T00:00:00'), b = new Date($('vkDen').value + 'T00:00:00');
     if (!(a <= b)) { alert('Khoảng ngày chưa đúng'); return; }
     btn.disabled = true; btn.textContent = 'Đang kéo…'; logEl.textContent = '';
     try {
       API = '';
       var probe = '/query/invoices/sold?sort=tdlap:desc&size=1&search=' + encodeURIComponent('tdlap=ge=' + dd(a) + 'T00:00:00;tdlap=le=' + dd(a) + 'T23:59:59').replace(/%3D/g, '=').replace(/%3B/g, ';');
-      var errs = [], cs = CANDS(), modes = (SEEN.hdr ? ['copy'] : []).concat(['auth', 'cred', 'both']);
-      var tries = []; cs.forEach(function (b) { modes.forEach(function (md) { tries.push([b, md]); }); });
-      for (var ti = 0; ti < tries.length && !API; ti++) {
+      var errs = []; if (!TK) log('(Không đọc được mã phiên trong trang – thử dùng cookie đăng nhập)');
+      if (SEEN.full) { // gọi lại đúng yêu cầu mà chính trang cổng thuế vừa gửi
+        var fm = SEEN.full.match(/^(https?:\/\/[^/]+(?:\/[^?]*?)?)(\/(?:sco-)?query)\/invoices\//), md0 = (SEEN.hdr ? ['copy'] : []).concat(TK ? ['auth', 'cred', 'both'] : ['cred']);
+        for (var k0 = 0; fm && k0 < md0.length && !API; k0++) {
+          try { var r0 = await fetch(SEEN.full, opts(md0[k0])), c0 = r0.headers.get('content-type') || '';
+            if (r0.ok && /json/.test(c0)) { API = fm[1]; MODE = md0[k0]; TPL = { base: '', params: new URL(SEEN.full, location.href).searchParams }; }
+            else errs.push('lặp lại yêu cầu của trang [' + md0[k0] + '] → ' + r0.status + ' ' + c0.split(';')[0]); } catch (e) { errs.push('lặp lại yêu cầu của trang [' + md0[k0] + '] → ' + e.message); }
+        }
+      }
+      var cs = CANDS(), modes = (SEEN.hdr ? ['copy'] : []).concat(['auth', 'cred', 'both']);
+      if (!TK) modes = modes.filter(function (m) { return m === 'copy' || m === 'cred'; }); var tries = []; cs.forEach(function (b) { modes.forEach(function (md) { tries.push([b, md]); }); });
+      for (var ti = 0; ti < tries.length && !API; ti++) { if (API) break;
         var base = tries[ti][0], md = tries[ti][1];
         try { var pr = await fetch(base + probe, opts(md)); var ct = pr.headers.get('content-type') || '';
           if (pr.ok && /json/.test(ct)) { API = base; MODE = md; break; } errs.push(base.replace(/^https?:\/\//, '') + ' [' + md + '] → ' + pr.status + ' ' + ct.split(';')[0]); } catch (e) { errs.push(base.replace(/^https?:\/\//, '') + ' [' + md + '] → ' + e.message); }
